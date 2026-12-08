@@ -1,0 +1,16 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "in.spandanatech.vams.twa",
+      "sha256_cert_fingerprints": [
+        "F8:EE:D9:F0:4D:7A:78:AB:F9:0E:67:32:28:68:06:EF:06:C4:C7:F5:2C:BA:99:F4:AE:66:8F:7C:B6:00:83:1E",
+        "D9:F7:BF:A7:4D:C1:9D:71:2E:55:D8:F1:B1:FF:67:F3:1F:29:4D:45:26:5E:3E:99:A6:B4:4A:B6:23:8A:92:11",
+        "15:95:DB:0C:08:2D:F5:EC:09:1C:29:AE:AF:09:73:BD:FE:18:58:B2:A2:3B:AF:F1:0D:80:19:D9:0D:25:45:3D"
+      ]
+    }
+  }
+]
