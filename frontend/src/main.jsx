@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';
+import { ExhibitionRouteView, getExhibitionRouteMatch } from './exhibition/ExhibitionRouter.jsx';
 
 const API = '/api';
 
@@ -1352,6 +1353,11 @@ function App() {
     );
   }
 
+  const exhibitionRoute = getExhibitionRouteMatch();
+  if (exhibitionRoute) {
+    return <ExhibitionRouteView route={exhibitionRoute} />;
+  }
+
   if (initializing) {
     return (
       <div style={{
@@ -1741,6 +1747,21 @@ function Shell({ user, setUser, logout }) {
               </button>
             );
           })}
+
+          {(user.role === 'SUPER_ADMIN' || user.role === 'ADMIN') && (
+            <div style={{ marginTop: '14px', paddingTop: '12px', borderTop: '1px dashed var(--sidebar-border)' }}>
+              <div className="nav-section-title">Standalone Modules</div>
+              <button
+                className="nav-item"
+                onClick={() => { window.location.href = '/?exhibitionPortal=1'; }}
+                title="Launch isolated Exhibition Suite (separate DB)"
+              >
+                <Icons.QR />
+                <span>Exhibition Suite</span>
+                <span className="nav-badge" style={{ background: '#059669' }}>DPDP</span>
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="sidebar-user">

@@ -1,0 +1,2023 @@
+import express from 'express';
+import { DatabaseSync } from 'node:sqlite';
+import bcrypt from 'bcryptjs';
+import jwt from 'jsonwebtoken';
+import QRCode from 'qrcode';
+import crypto from 'crypto';
+import path from 'path';
+import fs from 'fs';
+import { fileURLToPath } from 'url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const EXHIBITION_DB_PATH = process.env.EXHIBITION_DB_PATH || path.join(__dirname, '../exhibitions.db');
+const EXHIBITION_KEY_PATH = process.env.EXHIBITION_KEY_PATH || path.join(__dirname, '../.exhibition.key');
+
+// Load or generate dedicated AES-256 encryption key for Exhibition PII (isolated from vams.db)
+function getEncryptionKey() {
+  if (process.env.EXHIBITION_DATA_KEY && process.env.EXHIBITION_DATA_KEY.length >= 64) {
+    return Buffer.from(process.env.EXHIBITION_DATA_KEY.slice(0, 64), 'hex');
+  }
+  if (fs.existsSync(EXHIBITION_KEY_PATH)) {
+    const hex = fs.readFileSync(EXHIBITION_KEY_PATH, 'utf8').trim();
+    if (/^[0-9a-fA-F]{64}$/.test(hex)) return Buffer.from(hex, 'hex');
+  }
+  const newKey = crypto.randomBytes(32);
+  fs.writeFileSync(EXHIBITION_KEY_PATH, newKey.toString('hex'), { mode: 0o600 });
+  return newKey;
+}
+
+const DATA_KEY = getEncryptionKey();
+const EX_JWT_SECRET = process.env.EXHIBITION_JWT_SECRET || crypto.createHmac('sha256', DATA_KEY).update('SWAGATHAM_EXHIBITION_JWT_V1').digest('hex');
+
+function encryptPII(plaintext) {
+  if (!plaintext) return null;
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', DATA_KEY, iv);
+  const encrypted = Buffer.concat([cipher.update(String(plaintext), 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${iv.toString('hex')}:${tag.toString('hex')}:${encrypted.toString('hex')}`;
+}
+
+function decryptPII(payload) {
+  if (!payload || !String(payload).includes(':')) return null;
+  try {
+    const [ivHex, tagHex, encHex] = String(payload).split(':');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', DATA_KEY, Buffer.from(ivHex, 'hex'));
+    decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+    const decrypted = Buffer.concat([decipher.update(Buffer.from(encHex, 'hex')), decipher.final()]);
+    return decrypted.toString('utf8');
+  } catch {
+    return null;
+  }
+}
+
+function hmacPII(val) {
+  if (!val) return null;
+  return crypto.createHmac('sha256', DATA_KEY).update(String(val).trim().toLowerCase()).digest('hex');
+}
+
+function maskMobile(mobile) {
+  const s = String(mobile || '').replace(/\D/g, '');
+  if (s.length < 4) return '******';
+  return `${s.slice(0, 2)}${'X'.repeat(Math.max(2, s.length - 4))}${s.slice(-2)}`;
+}
+
+function maskEmail(email) {
+  if (!email || !String(email).includes('@')) return null;
+  const [user, domain] = String(email).split('@');
+  const u = user.length <= 2 ? user[0] + '*' : user.slice(0, 2) + '***';
+  return `${u}@${domain}`;
+}
+
+function getAppBaseUrl(req) {
+  if (process.env.APP_PUBLIC_URL) return process.env.APP_PUBLIC_URL.replace(/\/$/, '');
+  const origin = req.headers.origin;
+  if (origin) return origin.replace(/\/$/, '');
+  const host = req.headers['x-forwarded-host'] || req.headers.host || 'localhost:5180';
+  const proto = req.headers['x-forwarded-proto'] || req.protocol || 'http';
+  return `${proto}://${host}`.replace(':8000', ':5180');
+}
+
+function initExhibitionDb() {
+  const exDb = new DatabaseSync(EXHIBITION_DB_PATH);
+  exDb.exec('PRAGMA foreign_keys = ON');
+  exDb.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;');
+  exDb.exec(`
+    CREATE TABLE IF NOT EXISTS exhibition_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      slug TEXT UNIQUE NOT NULL,
+      name TEXT NOT NULL,
+      organizer_name TEXT NOT NULL DEFAULT 'First Circle',
+      processor_name TEXT NOT NULL DEFAULT 'Spanadana Innovative Technologies',
+      venue TEXT,
+      start_date TEXT NOT NULL,
+      end_date TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'ACTIVE',
+      reentry_policy TEXT NOT NULL DEFAULT 'FLAG_DUPLICATE',
+      retention_days INTEGER NOT NULL DEFAULT 30,
+      retention_expires_at TEXT,
+      dpo_name TEXT DEFAULT 'Data Protection Officer',
+      dpo_email TEXT DEFAULT 'privacy@spandanatech.in',
+      notice_version TEXT DEFAULT 'v1.0-DPDP-2023',
+      sessions_json TEXT DEFAULT '[]',
+      categories_json TEXT DEFAULT '["GENERAL","TRADE_BUYER","VIP","SPEAKER","MEDIA","DELEGATE"]',
+      config_json TEXT DEFAULT '{}',
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS exhibition_users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      event_id INTEGER NOT NULL,
+      username TEXT UNIQUE NOT NULL,
+      password_hash TEXT NOT NULL,
+      name TEXT NOT NULL,
+      role TEXT NOT NULL,
+      stall_number TEXT,
+      company_name TEXT,
+      stall_token TEXT UNIQUE,
+      active INTEGER DEFAULT 1,
+      last_login TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY(event_id) REFERENCES exhibition_events(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS exhibition_visitors (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      event_id INTEGER NOT NULL,
+      express_code TEXT UNIQUE NOT NULL,
+      pass_token TEXT UNIQUE NOT NULL,
+      share_pin TEXT NOT NULL,
+      name TEXT NOT NULL,
+      mobile_enc TEXT,
+      mobile_hmac TEXT,
+      mobile_masked TEXT,
+      mobile_last4 TEXT,
+      email_enc TEXT,
+      email_masked TEXT,
+      company TEXT,
+      designation TEXT,
+      category TEXT DEFAULT 'GENERAL',
+      is_vip INTEGER DEFAULT 0,
+      registration_type TEXT DEFAULT 'PRE_REGISTERED',
+      counter_id TEXT,
+      registered_by_user_id INTEGER,
+      entry_status TEXT DEFAULT 'REGISTERED',
+      entry_count INTEGER DEFAULT 0,
+      first_entry_at TEXT,
+      last_entry_at TEXT,
+      exit_at TEXT,
+      dpdp_erased INTEGER DEFAULT 0,
+      erased_at TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY(event_id) REFERENCES exhibition_events(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_ex_visitors_event_hmac ON exhibition_visitors(event_id, mobile_hmac);
+    CREATE INDEX IF NOT EXISTS idx_ex_visitors_event_last4 ON exhibition_visitors(event_id, mobile_last4);
+
+    CREATE TABLE IF NOT EXISTS exhibition_entries (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      event_id INTEGER NOT NULL,
+      visitor_id INTEGER NOT NULL,
+      scan_type TEXT NOT NULL DEFAULT 'ENTRY',
+      counter_name TEXT DEFAULT 'Main Gate',
+      session_name TEXT,
+      scanned_by_user_id INTEGER,
+      flag_status TEXT DEFAULT 'OK',
+      client_scan_id TEXT UNIQUE,
+      scanned_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY(event_id) REFERENCES exhibition_events(id) ON DELETE CASCADE,
+      FOREIGN KEY(visitor_id) REFERENCES exhibition_visitors(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS dpdp_consent_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      event_id INTEGER NOT NULL,
+      visitor_id INTEGER NOT NULL,
+      purpose_code TEXT NOT NULL,
+      target_exhibitor_id INTEGER,
+      granted INTEGER NOT NULL DEFAULT 1,
+      notice_version TEXT NOT NULL,
+      consent_channel TEXT DEFAULT 'WEB_FORM',
+      withdrawn_at TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY(event_id) REFERENCES exhibition_events(id) ON DELETE CASCADE,
+      FOREIGN KEY(visitor_id) REFERENCES exhibition_visitors(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS exhibitor_leads (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      event_id INTEGER NOT NULL,
+      exhibitor_id INTEGER NOT NULL,
+      visitor_id INTEGER NOT NULL,
+      capture_mode TEXT NOT NULL,
+      shared_fields_json TEXT NOT NULL DEFAULT '["name","mobile","email","company"]',
+      consent_log_id INTEGER,
+      lead_status TEXT NOT NULL DEFAULT 'NEW',
+      notes TEXT,
+      captured_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      withdrawn_at TEXT,
+      UNIQUE(event_id, exhibitor_id, visitor_id),
+      FOREIGN KEY(event_id) REFERENCES exhibition_events(id) ON DELETE CASCADE,
+      FOREIGN KEY(exhibitor_id) REFERENCES exhibition_users(id) ON DELETE CASCADE,
+      FOREIGN KEY(visitor_id) REFERENCES exhibition_visitors(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS dpdp_grievances (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      event_id INTEGER NOT NULL,
+      ref_code TEXT UNIQUE NOT NULL,
+      visitor_id INTEGER,
+      complainant_name TEXT NOT NULL,
+      contact_masked TEXT,
+      category TEXT NOT NULL,
+      description TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'OPEN',
+      resolution_notes TEXT,
+      resolved_at TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY(event_id) REFERENCES exhibition_events(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS exhibition_audit_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      event_id INTEGER,
+      actor_user_id INTEGER,
+      actor_role TEXT,
+      action TEXT NOT NULL,
+      entity TEXT NOT NULL,
+      entity_id INTEGER,
+      details TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS exhibition_group_passes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      event_id INTEGER NOT NULL,
+      group_code TEXT UNIQUE NOT NULL,
+      group_token TEXT UNIQUE NOT NULL,
+      group_name TEXT NOT NULL,
+      coordinator_name TEXT,
+      coordinator_mobile_enc TEXT,
+      coordinator_mobile_masked TEXT,
+      category TEXT NOT NULL DEFAULT 'OFFICIAL_DELEGATION',
+      max_slots INTEGER NOT NULL DEFAULT 40,
+      used_slots INTEGER NOT NULL DEFAULT 0,
+      active INTEGER NOT NULL DEFAULT 1,
+      notes TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY(event_id) REFERENCES exhibition_events(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS exhibition_group_scans (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      event_id INTEGER NOT NULL,
+      group_pass_id INTEGER NOT NULL,
+      headcount_increment INTEGER NOT NULL DEFAULT 1,
+      counter_name TEXT DEFAULT 'VIP Entry Gate',
+      scanned_by_user_id INTEGER,
+      flag_status TEXT NOT NULL DEFAULT 'GROUP_SLOT_OK',
+      client_scan_id TEXT UNIQUE,
+      scanned_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY(event_id) REFERENCES exhibition_events(id) ON DELETE CASCADE,
+      FOREIGN KEY(group_pass_id) REFERENCES exhibition_group_passes(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS footfall_reconciliation_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      event_id INTEGER NOT NULL,
+      window_date TEXT NOT NULL,
+      window_label TEXT NOT NULL,
+      qr_verified_entries INTEGER NOT NULL DEFAULT 0,
+      qr_unique_visitors INTEGER NOT NULL DEFAULT 0,
+      group_qr_headcount INTEGER NOT NULL DEFAULT 0,
+      dfmd_count INTEGER,
+      cctv_ai_count INTEGER,
+      wifi_device_count INTEGER,
+      gap_notes TEXT,
+      recorded_by_user_id INTEGER,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY(event_id) REFERENCES exhibition_events(id) ON DELETE CASCADE
+    );
+  `);
+
+  // Safe schema upgrades for existing exhibitions.db files
+  try { exDb.exec("ALTER TABLE exhibition_users ADD COLUMN stall_type TEXT DEFAULT 'MAIN_STALL'"); } catch {}
+
+  seedDemoExhibitionIfEmpty(exDb);
+  upgradeLegacySeededDefaults(exDb);
+  return exDb;
+}
+
+const STRONG_DEMO_PASSWORDS = {
+  'fc.admin': { weak: 'admin123', strong: 'Fc#9mK2$pL7!vR4w' },
+  'ex.volunteer': { weak: 'vol123', strong: 'ExV@8nP4!wZ6#mT2' },
+  'ex.vip': { weak: 'vip123', strong: 'Vip#5kQ9$bN3!xL8' },
+  'stall.a01': { weak: 'stall123', strong: 'StlA#7rW4!mK8$p2' },
+  'stall.b04': { weak: 'stall123', strong: 'StlB$6tY2#nM9!v5' }
+};
+
+function upgradeLegacySeededDefaults(exDb) {
+  // Auto-rotate weak seeded passwords in existing exhibitions.db to strong passwords
+  for (const [uname, pair] of Object.entries(STRONG_DEMO_PASSWORDS)) {
+    const row = exDb.prepare('SELECT id, password_hash FROM exhibition_users WHERE username=?').get(uname);
+    if (row && bcrypt.compareSync(pair.weak, row.password_hash)) {
+      exDb.prepare('UPDATE exhibition_users SET password_hash=? WHERE id=?').run(bcrypt.hashSync(pair.strong, 10), row.id);
+    }
+  }
+  // Align seeded event defaults with MOM (3-day repeat entry allowed, Crimson Lotus venue, FARMER category)
+  const ev = exDb.prepare("SELECT * FROM exhibition_events WHERE slug='first-circle-2026'").get();
+  if (ev) {
+    const cats = JSON.parse(ev.categories_json || '[]');
+    if (!cats.includes('FARMER')) {
+      cats.splice(1, 0, 'FARMER');
+      exDb.prepare('UPDATE exhibition_events SET categories_json=? WHERE id=?').run(JSON.stringify(cats), ev.id);
+    }
+    if (ev.venue === 'Spoorthy Convention Pavilion, Bengaluru') {
+      exDb.prepare("UPDATE exhibition_events SET venue='Crimson Lotus Building Conference Hall', reentry_policy='ALLOW_MULTIPLE' WHERE id=?").run(ev.id);
+    }
+  }
+}
+
+function seedDemoExhibitionIfEmpty(exDb) {
+  const count = exDb.prepare('SELECT COUNT(*) c FROM exhibition_events').get().c;
+  if (count > 0) return;
+
+  const retentionExpires = new Date(Date.now() + 35 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const start = new Date().toISOString().slice(0, 10);
+  const end = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
+  const ev = exDb.prepare(`
+    INSERT INTO exhibition_events (
+      slug, name, organizer_name, processor_name, venue, start_date, end_date,
+      status, reentry_policy, retention_days, retention_expires_at,
+      dpo_name, dpo_email, notice_version, sessions_json, categories_json
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'ACTIVE', 'ALLOW_MULTIPLE', 30, ?, ?, ?, 'v1.0-DPDP-2023', ?, ?)
+  `).run(
+    'first-circle-2026',
+    'First Circle Business & Innovation Exhibition',
+    'First Circle (Spoorthy Group)',
+    'Spanadana Innovative Technologies',
+    'Crimson Lotus Building Conference Hall',
+    start,
+    end,
+    retentionExpires,
+    'DPO - First Circle & Spanadana',
+    'dpo@spandanatech.in',
+    JSON.stringify(['Inaugural Keynote', 'Main Exhibition Hall (144 Stalls)', 'Santhe Marketplace', 'Farmer & Agri Outreach']),
+    JSON.stringify(['GENERAL', 'FARMER', 'TRADE_BUYER', 'VIP', 'SPEAKER', 'MEDIA', 'DELEGATE'])
+  );
+  const eventId = Number(ev.lastInsertRowid);
+
+  const hash = (pw) => bcrypt.hashSync(pw, 10);
+  const insUser = exDb.prepare(`
+    INSERT INTO exhibition_users (event_id, username, password_hash, name, role, stall_number, company_name, stall_token, stall_type)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  insUser.run(eventId, 'fc.admin', hash(STRONG_DEMO_PASSWORDS['fc.admin'].strong), 'First Circle Organizer', 'FIRST_CIRCLE_ADMIN', null, 'First Circle', null, null);
+  insUser.run(eventId, 'ex.volunteer', hash(STRONG_DEMO_PASSWORDS['ex.volunteer'].strong), 'Gate Volunteer Counter 1', 'REG_VOLUNTEER', null, 'Registration Desk', null, null);
+  insUser.run(eventId, 'ex.vip', hash(STRONG_DEMO_PASSWORDS['ex.vip'].strong), 'VIP Escort Lead', 'VIP_HANDLER', null, 'VIP Protocol Team', null, null);
+  insUser.run(eventId, 'stall.a01', hash(STRONG_DEMO_PASSWORDS['stall.a01'].strong), 'Ananya Rao', 'EXHIBITOR', 'A-01', 'Spanadana Tech Solutions', 'STALL-' + crypto.randomBytes(6).toString('hex').toUpperCase(), 'MAIN_STALL');
+  insUser.run(eventId, 'stall.b04', hash(STRONG_DEMO_PASSWORDS['stall.b04'].strong), 'Vikram Mehta', 'EXHIBITOR', 'S-04', 'Spoorthy Santhe Crafts', 'STALL-' + crypto.randomBytes(6).toString('hex').toUpperCase(), 'SANTHE');
+}
+
+function generateExpressCode(exDb) {
+  for (let i = 0; i < 10; i++) {
+    const num = crypto.randomInt(1000, 9999);
+    const code = `FC-${num}`;
+    const exists = exDb.prepare('SELECT id FROM exhibition_visitors WHERE express_code=?').get(code);
+    if (!exists) return code;
+  }
+  return 'FC-' + crypto.randomBytes(3).toString('hex').toUpperCase();
+}
+
+function csvEscape(val) {
+  const s = val == null ? '' : String(val);
+  if (s.includes(',') || s.includes('"') || s.includes('\n')) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
+
+export function mountExhibitionModule(app, { secret }) {
+  if (process.env.ENABLE_EXHIBITION_MODULE === 'false') {
+    console.log('[Swagatham Exhibition] Module disabled by ENABLE_EXHIBITION_MODULE=false');
+    return;
+  }
+
+  const exDb = initExhibitionDb();
+  const router = express.Router();
+
+  function exAudit(eventId, actorId, actorRole, action, entity, entityId, details = '') {
+    try {
+      exDb.prepare(`
+        INSERT INTO exhibition_audit_logs(event_id, actor_user_id, actor_role, action, entity, entity_id, details)
+        VALUES(?, ?, ?, ?, ?, ?, ?)
+      `).run(eventId || null, actorId || null, actorRole || 'PUBLIC', action, entity, entityId || null, String(details || ''));
+    } catch {}
+  }
+
+  // Accepts either an Exhibition-scoped JWT OR a core Swagatham ADMIN / SUPER_ADMIN JWT
+  function exAuth(...allowedRoles) {
+    return (req, res, next) => {
+      const h = req.headers.authorization || '';
+      const token = h.replace('Bearer ', '').trim();
+      if (!token) return res.status(401).json({ message: 'Exhibition authentication required' });
+      try {
+        let decoded = null;
+        try {
+          decoded = jwt.verify(token, EX_JWT_SECRET);
+        } catch {
+          decoded = jwt.verify(token, secret);
+        }
+        const isCoreAdmin = !decoded.scope && (decoded.role === 'SUPER_ADMIN' || decoded.role === 'ADMIN');
+        const isExUser = decoded.scope === 'EXHIBITION';
+        if (!isCoreAdmin && !isExUser) {
+          return res.status(403).json({ message: 'Forbidden: Core office token cannot access Exhibition Portal unless Admin' });
+        }
+        if (isExUser) {
+          const fresh = exDb.prepare('SELECT id, event_id, username, name, role, stall_number, company_name, stall_token, active FROM exhibition_users WHERE id=?').get(decoded.id);
+          if (!fresh || !fresh.active) return res.status(401).json({ message: 'Exhibition account inactive or removed' });
+          req.exUser = { ...fresh, isCoreAdmin: false };
+        } else {
+          req.exUser = { id: decoded.id, username: decoded.username, name: decoded.name, role: decoded.role, event_id: null, isCoreAdmin: true };
+        }
+        if (allowedRoles.length > 0 && !req.exUser.isCoreAdmin && req.exUser.role !== 'SUPER_ADMIN' && !allowedRoles.includes(req.exUser.role)) {
+          return res.status(403).json({ message: 'Forbidden: Insufficient exhibition role permissions' });
+        }
+        next();
+      } catch {
+        return res.status(401).json({ message: 'Invalid or expired exhibition token' });
+      }
+    };
+  }
+
+  function formatEventNotice(ev) {
+    return {
+      fiduciary: ev.organizer_name,
+      processor: ev.processor_name,
+      dpoName: ev.dpo_name,
+      dpoEmail: ev.dpo_email,
+      retentionDays: ev.retention_days,
+      retentionExpiresAt: ev.retention_expires_at,
+      noticeVersion: ev.notice_version,
+      summary: `${ev.organizer_name} (Data Fiduciary) and ${ev.processor_name} (Data Processor) collect only event-necessary visitor details for registration, paperless entry validation, and optional exhibitor lead sharing under the Digital Personal Data Protection Act, 2023. You may view, correct, withdraw consent, or erase your personal data at any time via your Digital Pass.`
+    };
+  }
+
+  // ==================== STATUS & ISOLATION HEALTH ====================
+  router.get('/status', (req, res) => {
+    let dbSizeBytes = 0;
+    try { dbSizeBytes = fs.statSync(EXHIBITION_DB_PATH).size; } catch {}
+    const totalEvents = exDb.prepare('SELECT COUNT(*) c FROM exhibition_events').get().c;
+    const activeEvents = exDb.prepare("SELECT COUNT(*) c FROM exhibition_events WHERE status='ACTIVE'").get().c;
+    res.json({
+      enabled: true,
+      isolatedDb: path.basename(EXHIBITION_DB_PATH),
+      dbSizeBytes,
+      totalEvents,
+      activeEvents
+    });
+  });
+
+  router.get('/public/qr', async (req, res) => {
+    const text = String(req.query.text || '').trim();
+    if (!text || text.length > 500) return res.status(400).json({ message: 'Valid text parameter required' });
+    const qr = await QRCode.toDataURL(text, { margin: 1, width: 320 });
+    res.json({ qr });
+  });
+
+  // ==================== EXHIBITION-SCOPED AUTH ====================
+  router.post('/auth/login', (req, res) => {
+    const { username, password } = req.body || {};
+    if (!username || !password) return res.status(400).json({ message: 'Username and password required' });
+    const u = exDb.prepare('SELECT * FROM exhibition_users WHERE LOWER(username)=LOWER(?) AND active=1').get(String(username).trim());
+    if (!u || !bcrypt.compareSync(password, u.password_hash)) {
+      return res.status(401).json({ message: 'Invalid exhibition credentials' });
+    }
+    exDb.prepare('UPDATE exhibition_users SET last_login=CURRENT_TIMESTAMP WHERE id=?').run(u.id);
+    const payload = {
+      id: u.id,
+      username: u.username,
+      name: u.name,
+      role: u.role,
+      event_id: u.event_id,
+      stall_number: u.stall_number,
+      company_name: u.company_name,
+      scope: 'EXHIBITION'
+    };
+    const token = jwt.sign(payload, EX_JWT_SECRET, { expiresIn: '12h' });
+    exAudit(u.event_id, u.id, u.role, 'EXHIBITION_LOGIN', 'USER', u.id, `Logged in as ${u.username}`);
+    res.json({ token, user: { ...payload, stall_token: u.stall_token } });
+  });
+
+  router.get('/auth/me', exAuth(), (req, res) => {
+    res.json({ user: req.exUser });
+  });
+
+  // ==================== PUBLIC EVENT & DPDP NOTICE ====================
+  router.get('/public/events', (req, res) => {
+    const rows = exDb.prepare("SELECT * FROM exhibition_events WHERE status IN ('ACTIVE','DRAFT') ORDER BY id DESC").all();
+    res.json(rows.map(ev => ({
+      id: ev.id,
+      slug: ev.slug,
+      name: ev.name,
+      organizer_name: ev.organizer_name,
+      venue: ev.venue,
+      start_date: ev.start_date,
+      end_date: ev.end_date,
+      status: ev.status,
+      reentry_policy: ev.reentry_policy,
+      sessions: JSON.parse(ev.sessions_json || '[]'),
+      categories: JSON.parse(ev.categories_json || '[]'),
+      dpdpNotice: formatEventNotice(ev)
+    })));
+  });
+
+  router.get('/public/event/:slug', (req, res) => {
+    const ev = exDb.prepare('SELECT * FROM exhibition_events WHERE slug=?').get(req.params.slug);
+    if (!ev) return res.status(404).json({ message: 'Exhibition event not found' });
+    res.json({
+      id: ev.id,
+      slug: ev.slug,
+      name: ev.name,
+      organizer_name: ev.organizer_name,
+      venue: ev.venue,
+      start_date: ev.start_date,
+      end_date: ev.end_date,
+      status: ev.status,
+      reentry_policy: ev.reentry_policy,
+      sessions: JSON.parse(ev.sessions_json || '[]'),
+      categories: JSON.parse(ev.categories_json || '[]'),
+      dpdpNotice: formatEventNotice(ev)
+    });
+  });
+
+  // ==================== PUBLIC REGISTRATION (PRE-REG & ZERO-TYPING WALK-IN KIOSK) ====================
+  function registerVisitorCore({ event, body, actorUserId = null, actorRole = 'VISITOR', req }) {
+    const {
+      name,
+      mobile,
+      email = '',
+      company = '',
+      designation = '',
+      category = 'GENERAL',
+      registration_type = 'PRE_REGISTERED',
+      counter_id = null,
+      auto_checkin = false,
+      consent_entry,
+      consent_exhibitor = false,
+      consent_updates = false
+    } = body || {};
+
+    if (!name || !String(name).trim()) return { error: 400, message: 'Full name is required' };
+    const cleanMobile = String(mobile || '').replace(/\D/g, '');
+    if (!/^\d{10}$/.test(cleanMobile)) return { error: 400, message: 'A valid 10-digit mobile number is required' };
+    if (consent_entry !== true) {
+      return { error: 400, message: 'DPDP Consent: You must explicitly consent to Event Registration & Entry Management to generate a digital pass.' };
+    }
+
+    const mHmac = hmacPII(cleanMobile);
+    const existing = exDb.prepare('SELECT id, express_code, dpdp_erased FROM exhibition_visitors WHERE event_id=? AND mobile_hmac=?').get(event.id, mHmac);
+    if (existing && !existing.dpdp_erased) {
+      return {
+        error: 409,
+        alreadyRegistered: true,
+        expressCodeHint: existing.express_code.slice(0, 5) + '**',
+        message: 'This mobile number is already registered for this exhibition. Please use your saved Digital Pass link or visit the Assisted Counter.'
+      };
+    }
+
+    const expressCode = generateExpressCode(exDb);
+    const passToken = 'EXPASS-' + crypto.randomBytes(12).toString('hex').toUpperCase();
+    const sharePin = String(crypto.randomInt(1000, 9999));
+    const isVip = category === 'VIP' ? 1 : 0;
+    const regType = ['PRE_REGISTERED', 'WALK_IN', 'ASSISTED', 'VIP_INVITE'].includes(registration_type)
+      ? registration_type
+      : 'PRE_REGISTERED';
+    const checkInNow = Boolean(auto_checkin);
+    const entryStatus = checkInNow ? 'CHECKED_IN' : 'REGISTERED';
+
+    let visitorId;
+    exDb.exec('BEGIN');
+    try {
+      const ins = exDb.prepare(`
+        INSERT INTO exhibition_visitors (
+          event_id, express_code, pass_token, share_pin, name,
+          mobile_enc, mobile_hmac, mobile_masked, mobile_last4,
+          email_enc, email_masked, company, designation, category, is_vip,
+          registration_type, counter_id, registered_by_user_id,
+          entry_status, entry_count, first_entry_at, last_entry_at
+        ) VALUES (
+          ?, ?, ?, ?, ?,
+          ?, ?, ?, ?,
+          ?, ?, ?, ?, ?, ?,
+          ?, ?, ?,
+          ?, ?, ?, ?
+        )
+      `).run(
+        event.id, expressCode, passToken, sharePin, String(name).trim(),
+        encryptPII(cleanMobile), mHmac, maskMobile(cleanMobile), cleanMobile.slice(-4),
+        email ? encryptPII(String(email).trim()) : null, email ? maskEmail(email.trim()) : null,
+        company ? String(company).trim() : null,
+        designation ? String(designation).trim() : null,
+        category, isVip,
+        regType, counter_id || null, actorUserId,
+        entryStatus, checkInNow ? 1 : 0,
+        checkInNow ? new Date().toISOString() : null,
+        checkInNow ? new Date().toISOString() : null
+      );
+      visitorId = Number(ins.lastInsertRowid);
+
+      const channel = regType === 'ASSISTED' ? 'ASSISTED_DESK' : (regType === 'WALK_IN' ? 'WALKIN_KIOSK_QR' : 'ONLINE_PRE_REG');
+      const insConsent = exDb.prepare(`
+        INSERT INTO dpdp_consent_logs (event_id, visitor_id, purpose_code, granted, notice_version, consent_channel)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `);
+      insConsent.run(event.id, visitorId, 'ENTRY_REGISTRATION', 1, event.notice_version, channel);
+      insConsent.run(event.id, visitorId, 'EXHIBITOR_LEAD_SHARE', consent_exhibitor ? 1 : 0, event.notice_version, channel);
+      insConsent.run(event.id, visitorId, 'POST_EVENT_UPDATES', consent_updates ? 1 : 0, event.notice_version, channel);
+
+      if (checkInNow) {
+        exDb.prepare(`
+          INSERT INTO exhibition_entries (event_id, visitor_id, scan_type, counter_name, scanned_by_user_id, flag_status)
+          VALUES (?, ?, 'ENTRY', ?, ?, ?)
+        `).run(event.id, visitorId, counter_id || 'Self Walk-In Gate', actorUserId, isVip ? 'VIP_PRIORITY' : 'OK');
+      }
+
+      exDb.exec('COMMIT');
+    } catch (err) {
+      exDb.exec('ROLLBACK');
+      throw err;
+    }
+
+    exAudit(event.id, actorUserId, actorRole, 'VISITOR_REGISTERED', 'VISITOR', visitorId, `${regType} (${category}) via ${counter_id || 'Online'}`);
+    const baseUrl = getAppBaseUrl(req);
+    const passUrl = `${baseUrl}/?exhibitionPass=${passToken}`;
+    return {
+      ok: true,
+      visitorId,
+      expressCode,
+      passToken,
+      sharePin,
+      passUrl,
+      entryStatus,
+      isVip: Boolean(isVip),
+      category
+    };
+  }
+
+  router.post('/public/register', async (req, res) => {
+    try {
+      const slug = req.body?.eventSlug || 'first-circle-2026';
+      const ev = exDb.prepare('SELECT * FROM exhibition_events WHERE slug=?').get(slug);
+      if (!ev) return res.status(404).json({ message: 'Exhibition event not found' });
+      if (ev.status !== 'ACTIVE') return res.status(400).json({ message: 'Registration is closed for this exhibition' });
+
+      const result = registerVisitorCore({ event: ev, body: req.body, req });
+      if (result.error) return res.status(result.error).json(result);
+
+      const qrPayload = JSON.stringify({ t: 'SWAGATHAM_EX', p: result.passToken, c: result.expressCode });
+      const qr = await QRCode.toDataURL(qrPayload, { margin: 1, width: 320 });
+      res.status(201).json({ ...result, qr, eventName: ev.name, venue: ev.venue });
+    } catch (err) {
+      res.status(500).json({ message: err.message || 'Registration failed' });
+    }
+  });
+
+  // ==================== DIGITAL SMART PASS & DPDP DATA PRINCIPAL RIGHTS ====================
+  async function buildPassPayload(passToken) {
+    const v = exDb.prepare(`
+      SELECT v.*, e.slug event_slug, e.name event_name, e.venue event_venue, e.start_date, e.end_date,
+             e.organizer_name, e.processor_name, e.dpo_name, e.dpo_email, e.retention_days, e.retention_expires_at, e.notice_version
+      FROM exhibition_visitors v
+      JOIN exhibition_events e ON e.id = v.event_id
+      WHERE v.pass_token = ?
+    `).get(passToken);
+    if (!v) return null;
+
+    const consents = exDb.prepare(`
+      SELECT purpose_code, granted, notice_version, consent_channel, withdrawn_at, created_at
+      FROM dpdp_consent_logs
+      WHERE visitor_id = ? AND target_exhibitor_id IS NULL
+      ORDER BY id DESC
+    `).all(v.id);
+
+    const latestConsent = {};
+    for (const c of consents) {
+      if (!(c.purpose_code in latestConsent)) latestConsent[c.purpose_code] = c;
+    }
+
+    const sharedWith = exDb.prepare(`
+      SELECT l.id as lead_id, l.exhibitor_id, l.capture_mode, l.shared_fields_json, l.lead_status, l.captured_at, l.withdrawn_at,
+             u.company_name, u.stall_number, u.name as exhibitor_name
+      FROM exhibitor_leads l
+      JOIN exhibition_users u ON u.id = l.exhibitor_id
+      WHERE l.visitor_id = ?
+      ORDER BY l.id DESC
+    `).all(v.id);
+
+    const grievances = exDb.prepare(`
+      SELECT ref_code, category, description, status, resolution_notes, created_at, resolved_at
+      FROM dpdp_grievances
+      WHERE visitor_id = ?
+      ORDER BY id DESC
+    `).all(v.id);
+
+    const qrPayload = JSON.stringify({ t: 'SWAGATHAM_EX', p: v.pass_token, c: v.express_code });
+    const qr = v.dpdp_erased ? null : await QRCode.toDataURL(qrPayload, { margin: 1, width: 320 });
+
+    return {
+      visitor: {
+        id: v.id,
+        expressCode: v.express_code,
+        passToken: v.pass_token,
+        sharePin: v.dpdp_erased ? null : v.share_pin,
+        name: v.name,
+        mobile: v.dpdp_erased ? null : decryptPII(v.mobile_enc),
+        mobileMasked: v.mobile_masked,
+        email: v.dpdp_erased ? null : decryptPII(v.email_enc),
+        company: v.company,
+        designation: v.designation,
+        category: v.category,
+        isVip: Boolean(v.is_vip),
+        registrationType: v.registration_type,
+        entryStatus: v.entry_status,
+        entryCount: v.entry_count,
+        firstEntryAt: v.first_entry_at,
+        lastEntryAt: v.last_entry_at,
+        dpdpErased: Boolean(v.dpdp_erased),
+        erasedAt: v.erased_at,
+        createdAt: v.created_at
+      },
+      event: {
+        id: v.event_id,
+        slug: v.event_slug,
+        name: v.event_name,
+        venue: v.event_venue,
+        startDate: v.start_date,
+        endDate: v.end_date,
+        dpdpNotice: formatEventNotice(v)
+      },
+      consents: latestConsent,
+      sharedWith: sharedWith.map(s => ({
+        ...s,
+        sharedFields: JSON.parse(s.shared_fields_json || '[]')
+      })),
+      grievances,
+      qr
+    };
+  }
+
+  router.get('/public/pass/:passToken', async (req, res) => {
+    const data = await buildPassPayload(req.params.passToken);
+    if (!data) return res.status(404).json({ message: 'Digital Pass not found' });
+    res.json(data);
+  });
+
+  // DPDP Data Principal Self-Service Rights (Access, Correction, Consent Withdrawal, Erasure)
+  router.put('/public/pass/:passToken/dpdp', async (req, res) => {
+    const v = exDb.prepare(`
+      SELECT v.*, e.notice_version
+      FROM exhibition_visitors v
+      JOIN exhibition_events e ON e.id = v.event_id
+      WHERE v.pass_token = ?
+    `).get(req.params.passToken);
+    if (!v) return res.status(404).json({ message: 'Digital Pass not found' });
+    if (v.dpdp_erased) return res.status(400).json({ message: 'Personal data for this pass has already been erased under DPDP.' });
+
+    const { action } = req.body || {};
+
+    if (action === 'CORRECT_DATA') {
+      const { name, email, company, designation } = req.body;
+      exDb.prepare(`
+        UPDATE exhibition_visitors
+        SET name=?, email_enc=?, email_masked=?, company=?, designation=?, updated_at=CURRENT_TIMESTAMP
+        WHERE id=?
+      `).run(
+        name && String(name).trim() ? String(name).trim() : v.name,
+        email !== undefined ? (email ? encryptPII(String(email).trim()) : null) : v.email_enc,
+        email !== undefined ? (email ? maskEmail(String(email).trim()) : null) : v.email_masked,
+        company !== undefined ? (company ? String(company).trim() : null) : v.company,
+        designation !== undefined ? (designation ? String(designation).trim() : null) : v.designation,
+        v.id
+      );
+      exAudit(v.event_id, null, 'DATA_PRINCIPAL', 'DPDP_CORRECTION', 'VISITOR', v.id, 'Visitor updated personal details via Digital Pass');
+      return res.json({ message: 'Personal details corrected successfully.', pass: await buildPassPayload(v.pass_token) });
+    }
+
+    if (action === 'UPDATE_CONSENT') {
+      const { purpose_code, granted } = req.body;
+      if (!['EXHIBITOR_LEAD_SHARE', 'POST_EVENT_UPDATES'].includes(purpose_code)) {
+        return res.status(400).json({ message: 'Invalid optional consent purpose code' });
+      }
+      const g = granted ? 1 : 0;
+      exDb.prepare(`
+        INSERT INTO dpdp_consent_logs (event_id, visitor_id, purpose_code, granted, notice_version, consent_channel, withdrawn_at)
+        VALUES (?, ?, ?, ?, ?, 'PASS_PRIVACY_CENTER', ?)
+      `).run(v.event_id, v.id, purpose_code, g, v.notice_version, g ? null : new Date().toISOString());
+
+      exAudit(v.event_id, null, 'DATA_PRINCIPAL', g ? 'DPDP_CONSENT_GRANTED' : 'DPDP_CONSENT_WITHDRAWN', 'CONSENT', v.id, `${purpose_code} = ${g}`);
+      return res.json({ message: g ? 'Consent granted.' : 'Consent withdrawn successfully.', pass: await buildPassPayload(v.pass_token) });
+    }
+
+    if (action === 'REVOKE_EXHIBITOR') {
+      const { lead_id } = req.body;
+      const lead = exDb.prepare('SELECT * FROM exhibitor_leads WHERE id=? AND visitor_id=?').get(lead_id, v.id);
+      if (!lead) return res.status(404).json({ message: 'Lead sharing record not found' });
+
+      exDb.exec('BEGIN');
+      try {
+        exDb.prepare("UPDATE exhibitor_leads SET lead_status='CONSENT_WITHDRAWN', withdrawn_at=CURRENT_TIMESTAMP WHERE id=?").run(lead.id);
+        exDb.prepare(`
+          INSERT INTO dpdp_consent_logs (event_id, visitor_id, purpose_code, target_exhibitor_id, granted, notice_version, consent_channel, withdrawn_at)
+          VALUES (?, ?, 'SPECIFIC_EXHIBITOR', ?, 0, ?, 'PASS_PRIVACY_CENTER', CURRENT_TIMESTAMP)
+        `).run(v.event_id, v.id, lead.exhibitor_id, v.notice_version);
+        exDb.exec('COMMIT');
+      } catch (err) {
+        exDb.exec('ROLLBACK');
+        throw err;
+      }
+      exAudit(v.event_id, null, 'DATA_PRINCIPAL', 'DPDP_EXHIBITOR_REVOKED', 'LEAD', lead.id, `Visitor revoked lead access for exhibitor #${lead.exhibitor_id}`);
+      return res.json({ message: 'Exhibitor lead access revoked immediately under DPDP Act.', pass: await buildPassPayload(v.pass_token) });
+    }
+
+    if (action === 'ERASE_DATA') {
+      const now = new Date().toISOString();
+      exDb.exec('BEGIN');
+      try {
+        exDb.prepare(`
+          UPDATE exhibition_visitors
+          SET name='[Erased under DPDP Act]',
+              mobile_enc=NULL, mobile_hmac=NULL, mobile_masked='ERASED', mobile_last4=NULL,
+              email_enc=NULL, email_masked=NULL,
+              company=NULL, designation=NULL,
+              dpdp_erased=1, erased_at=?, updated_at=CURRENT_TIMESTAMP
+          WHERE id=?
+        `).run(now, v.id);
+        exDb.prepare("UPDATE exhibitor_leads SET lead_status='CONSENT_WITHDRAWN', withdrawn_at=? WHERE visitor_id=?").run(now, v.id);
+        exDb.prepare(`
+          INSERT INTO dpdp_consent_logs (event_id, visitor_id, purpose_code, granted, notice_version, consent_channel, withdrawn_at)
+          VALUES (?, ?, 'DATA_ERASURE_EXECUTED', 0, ?, 'PASS_PRIVACY_CENTER', ?)
+        `).run(v.event_id, v.id, v.notice_version, now);
+        exDb.exec('COMMIT');
+      } catch (err) {
+        exDb.exec('ROLLBACK');
+        throw err;
+      }
+      exAudit(v.event_id, null, 'DATA_PRINCIPAL', 'DPDP_RIGHT_TO_ERASURE', 'VISITOR', v.id, 'Visitor erased all personal data; anonymized footfall count preserved');
+      return res.json({ message: 'Your personal data has been permanently erased and redacted from all exhibitor leads.', pass: await buildPassPayload(v.pass_token) });
+    }
+
+    res.status(400).json({ message: 'Unsupported DPDP action' });
+  });
+
+  // DPDP Grievance Submission
+  router.post('/public/grievance', (req, res) => {
+    const { eventSlug = 'first-circle-2026', passToken, complainant_name, contact, category = 'CONSENT_OR_PRIVACY', description } = req.body || {};
+    const ev = exDb.prepare('SELECT id FROM exhibition_events WHERE slug=?').get(eventSlug);
+    if (!ev) return res.status(404).json({ message: 'Event not found' });
+    if (!complainant_name || !description) return res.status(400).json({ message: 'Name and grievance description are required' });
+
+    let visitorId = null;
+    if (passToken) {
+      const v = exDb.prepare('SELECT id FROM exhibition_visitors WHERE pass_token=? AND event_id=?').get(passToken, ev.id);
+      if (v) visitorId = v.id;
+    }
+
+    const refCode = 'GRV-' + crypto.randomBytes(3).toString('hex').toUpperCase();
+    const maskedContact = contact ? (String(contact).includes('@') ? maskEmail(contact) : maskMobile(contact)) : null;
+    const ins = exDb.prepare(`
+      INSERT INTO dpdp_grievances (event_id, ref_code, visitor_id, complainant_name, contact_masked, category, description)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(ev.id, refCode, visitorId, String(complainant_name).trim(), maskedContact, category, String(description).trim());
+
+    exAudit(ev.id, null, 'DATA_PRINCIPAL', 'DPDP_GRIEVANCE_FILED', 'GRIEVANCE', Number(ins.lastInsertRowid), refCode);
+    res.status(201).json({ refCode, status: 'OPEN', message: 'Your DPDP grievance has been logged for DPO review.' });
+  });
+
+  // ==================== REVERSE CONNECT: VISITOR SCANS EXHIBITOR STALL QR ====================
+  router.get('/public/stall/:stallToken', (req, res) => {
+    const exUser = exDb.prepare(`
+      SELECT u.id, u.name, u.stall_number, u.company_name, u.stall_token, e.slug as event_slug, e.name as event_name,
+             e.organizer_name, e.processor_name, e.dpo_name, e.dpo_email, e.retention_days, e.retention_expires_at, e.notice_version
+      FROM exhibition_users u
+      JOIN exhibition_events e ON e.id = u.event_id
+      WHERE u.stall_token = ? AND u.active = 1 AND u.role = 'EXHIBITOR'
+    `).get(req.params.stallToken);
+    if (!exUser) return res.status(404).json({ message: 'Exhibitor stall QR is invalid or inactive' });
+    res.json({
+      exhibitor: {
+        id: exUser.id,
+        name: exUser.name,
+        stallNumber: exUser.stall_number,
+        companyName: exUser.company_name,
+        stallToken: exUser.stall_token
+      },
+      event: {
+        slug: exUser.event_slug,
+        name: exUser.event_name,
+        dpdpNotice: formatEventNotice(exUser)
+      }
+    });
+  });
+
+  router.post('/public/stall/:stallToken/connect', (req, res) => {
+    const exUser = exDb.prepare(`
+      SELECT u.*, e.notice_version, e.id as ev_id
+      FROM exhibition_users u
+      JOIN exhibition_events e ON e.id = u.event_id
+      WHERE u.stall_token = ? AND u.active = 1 AND u.role = 'EXHIBITOR'
+    `).get(req.params.stallToken);
+    if (!exUser) return res.status(404).json({ message: 'Exhibitor stall not found' });
+
+    const { passToken, expressCode, mobileLast4, sharedFields = ['name', 'mobile', 'email', 'company'], explicitConsent } = req.body || {};
+    if (explicitConsent !== true) {
+      return res.status(400).json({ message: 'Explicit DPDP consent is required to share your details with this exhibitor.' });
+    }
+
+    let visitor = null;
+    if (passToken) {
+      visitor = exDb.prepare('SELECT * FROM exhibition_visitors WHERE pass_token=? AND event_id=?').get(passToken, exUser.ev_id);
+    } else if (expressCode && mobileLast4) {
+      visitor = exDb.prepare('SELECT * FROM exhibition_visitors WHERE UPPER(express_code)=UPPER(?) AND mobile_last4=? AND event_id=?').get(String(expressCode).trim(), String(mobileLast4).trim(), exUser.ev_id);
+    }
+
+    if (!visitor) {
+      return res.status(404).json({ message: 'Visitor pass not found. Check your Express Code (e.g. FC-1234) and last 4 mobile digits, or register first.' });
+    }
+    if (visitor.dpdp_erased) {
+      return res.status(400).json({ message: 'This pass has been erased under DPDP.' });
+    }
+
+    const allowedFieldSet = ['name', 'mobile', 'email', 'company', 'designation'];
+    const filteredFields = Array.isArray(sharedFields) ? sharedFields.filter(f => allowedFieldSet.includes(f)) : ['name', 'company'];
+    if (!filteredFields.includes('name')) filteredFields.unshift('name');
+
+    exDb.exec('BEGIN');
+    let leadId;
+    try {
+      const cIns = exDb.prepare(`
+        INSERT INTO dpdp_consent_logs (event_id, visitor_id, purpose_code, target_exhibitor_id, granted, notice_version, consent_channel)
+        VALUES (?, ?, 'SPECIFIC_EXHIBITOR', ?, 1, ?, 'STALL_REVERSE_QR')
+      `).run(exUser.ev_id, visitor.id, exUser.id, exUser.notice_version);
+      const consentLogId = Number(cIns.lastInsertRowid);
+
+      const existingLead = exDb.prepare('SELECT id FROM exhibitor_leads WHERE event_id=? AND exhibitor_id=? AND visitor_id=?').get(exUser.ev_id, exUser.id, visitor.id);
+      if (existingLead) {
+        exDb.prepare(`
+          UPDATE exhibitor_leads
+          SET capture_mode='VISITOR_SCANNED_STALL', shared_fields_json=?, consent_log_id=?, lead_status='NEW', withdrawn_at=NULL, captured_at=CURRENT_TIMESTAMP
+          WHERE id=?
+        `).run(JSON.stringify(filteredFields), consentLogId, existingLead.id);
+        leadId = existingLead.id;
+      } else {
+        const lIns = exDb.prepare(`
+          INSERT INTO exhibitor_leads (event_id, exhibitor_id, visitor_id, capture_mode, shared_fields_json, consent_log_id, lead_status)
+          VALUES (?, ?, ?, 'VISITOR_SCANNED_STALL', ?, ?, 'NEW')
+        `).run(exUser.ev_id, exUser.id, visitor.id, JSON.stringify(filteredFields), consentLogId);
+        leadId = Number(lIns.lastInsertRowid);
+      }
+      exDb.exec('COMMIT');
+    } catch (err) {
+      exDb.exec('ROLLBACK');
+      throw err;
+    }
+
+    exAudit(exUser.ev_id, null, 'DATA_PRINCIPAL', 'LEAD_SHARED_REVERSE_QR', 'LEAD', leadId, `Visitor ${visitor.express_code} shared [${filteredFields.join(',')}] with ${exUser.company_name}`);
+    res.json({
+      message: `Your selected details have been shared with ${exUser.company_name} (Stall ${exUser.stall_number || '-'}) with your DPDP consent receipt.`,
+      leadId,
+      sharedFields: filteredFields
+    });
+  });
+
+  // ==================== GATE / VOLUNTEER / VIP ENDPOINTS ====================
+  function resolveVisitorForScan(eventId, query) {
+    if (!query) return null;
+    let raw = String(query).trim();
+    if (raw.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(raw);
+        if (parsed.p) raw = parsed.p;
+        else if (parsed.c) raw = parsed.c;
+      } catch {}
+    }
+    if (raw.includes('exhibitionPass=')) {
+      try {
+        const u = new URL(raw);
+        raw = u.searchParams.get('exhibitionPass') || raw;
+      } catch {}
+    }
+
+    let v = exDb.prepare('SELECT * FROM exhibition_visitors WHERE pass_token=?').get(raw);
+    if (v) return v;
+    v = exDb.prepare('SELECT * FROM exhibition_visitors WHERE UPPER(express_code)=UPPER(?) AND (? IS NULL OR event_id=?)').get(raw, eventId, eventId);
+    if (v) return v;
+    const digits = raw.replace(/\D/g, '');
+    if (digits.length === 10) {
+      v = exDb.prepare('SELECT * FROM exhibition_visitors WHERE mobile_hmac=? AND (? IS NULL OR event_id=?)').get(hmacPII(digits), eventId, eventId);
+    }
+    return v || null;
+  }
+
+  function processGateScan({ visitor, event, counterName, scanType, sessionName, actorUserId, actorRole, clientScanId }) {
+    if (clientScanId) {
+      const dupClient = exDb.prepare('SELECT id, flag_status, scanned_at FROM exhibition_entries WHERE client_scan_id=?').get(clientScanId);
+      if (dupClient) {
+        return {
+          alreadySynced: true,
+          flagStatus: dupClient.flag_status,
+          message: 'Offline scan already synced.',
+          visitorSummary: buildGateVisitorSummary(visitor)
+        };
+      }
+    }
+
+    if (visitor.dpdp_erased) {
+      return { error: 410, message: 'Pass invalidated: Visitor data erased under DPDP Act.' };
+    }
+
+    let flagStatus = visitor.is_vip ? 'VIP_PRIORITY' : 'OK';
+    let effectiveScanType = scanType || 'ENTRY';
+
+    if (effectiveScanType === 'ENTRY') {
+      if (visitor.entry_count > 0) {
+        if (event.reentry_policy === 'SINGLE_ENTRY') {
+          return {
+            error: 409,
+            flagStatus: 'DUPLICATE_BLOCKED',
+            message: `Duplicate Entry Blocked: ${visitor.name} (${visitor.express_code}) already checked in at ${visitor.first_entry_at}. Policy is Single Entry.`,
+            visitorSummary: buildGateVisitorSummary(visitor)
+          };
+        }
+        if (event.reentry_policy === 'FLAG_DUPLICATE') {
+          flagStatus = 'DUPLICATE_FLAGGED';
+        }
+        effectiveScanType = 'RE_ENTRY';
+      }
+
+      exDb.exec('BEGIN');
+      try {
+        exDb.prepare(`
+          UPDATE exhibition_visitors
+          SET entry_status='CHECKED_IN',
+              entry_count=entry_count+1,
+              first_entry_at=COALESCE(first_entry_at, CURRENT_TIMESTAMP),
+              last_entry_at=CURRENT_TIMESTAMP,
+              updated_at=CURRENT_TIMESTAMP
+          WHERE id=?
+        `).run(visitor.id);
+
+        exDb.prepare(`
+          INSERT INTO exhibition_entries (event_id, visitor_id, scan_type, counter_name, session_name, scanned_by_user_id, flag_status, client_scan_id)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(event.id, visitor.id, effectiveScanType, counterName || 'Main Gate', sessionName || null, actorUserId, flagStatus, clientScanId || null);
+        exDb.exec('COMMIT');
+      } catch (err) {
+        exDb.exec('ROLLBACK');
+        throw err;
+      }
+    } else if (effectiveScanType === 'EXIT') {
+      exDb.exec('BEGIN');
+      try {
+        exDb.prepare("UPDATE exhibition_visitors SET entry_status='EXITED', exit_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP WHERE id=?").run(visitor.id);
+        exDb.prepare(`
+          INSERT INTO exhibition_entries (event_id, visitor_id, scan_type, counter_name, scanned_by_user_id, flag_status, client_scan_id)
+          VALUES (?, ?, 'EXIT', ?, ?, 'OK', ?)
+        `).run(event.id, visitor.id, counterName || 'Exit Gate', actorUserId, clientScanId || null);
+        exDb.exec('COMMIT');
+      } catch (err) {
+        exDb.exec('ROLLBACK');
+        throw err;
+      }
+    } else if (effectiveScanType === 'SESSION') {
+      exDb.prepare(`
+        INSERT INTO exhibition_entries (event_id, visitor_id, scan_type, counter_name, session_name, scanned_by_user_id, flag_status, client_scan_id)
+        VALUES (?, ?, 'SESSION', ?, ?, ?, ?, ?)
+      `).run(event.id, visitor.id, counterName || 'Session Hall', sessionName || 'General Session', actorUserId, flagStatus, clientScanId || null);
+    }
+
+    const updated = exDb.prepare('SELECT * FROM exhibition_visitors WHERE id=?').get(visitor.id);
+    exAudit(event.id, actorUserId, actorRole, `GATE_${effectiveScanType}`, 'VISITOR', visitor.id, `Counter: ${counterName || 'Main Gate'}, Flag: ${flagStatus}`);
+
+    return {
+      ok: true,
+      flagStatus,
+      scanType: effectiveScanType,
+      message: flagStatus === 'DUPLICATE_FLAGGED'
+        ? `Re-entry Flagged: ${updated.name} (Entry #${updated.entry_count})`
+        : (updated.is_vip ? `VIP Priority Entry Confirmed: ${updated.name}` : `Entry Validated: ${updated.name}`),
+      visitorSummary: buildGateVisitorSummary(updated)
+    };
+  }
+
+  function buildGateVisitorSummary(v) {
+    return {
+      id: v.id,
+      expressCode: v.express_code,
+      name: v.name,
+      mobileMasked: v.mobile_masked,
+      company: v.company,
+      category: v.category,
+      isVip: Boolean(v.is_vip),
+      registrationType: v.registration_type,
+      entryStatus: v.entry_status,
+      entryCount: v.entry_count,
+      firstEntryAt: v.first_entry_at,
+      lastEntryAt: v.last_entry_at
+    };
+  }
+
+  function resolveGroupPassForScan(eventId, query) {
+    if (!query) return null;
+    let raw = String(query).trim();
+    if (raw.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(raw);
+        if (parsed.t === 'SWAGATHAM_GRP' && parsed.g) raw = parsed.g;
+        else if (parsed.gc) raw = parsed.gc;
+      } catch {}
+    }
+    if (raw.includes('groupPass=')) {
+      try {
+        const u = new URL(raw);
+        raw = u.searchParams.get('groupPass') || raw;
+      } catch {}
+    }
+    let gp = exDb.prepare('SELECT * FROM exhibition_group_passes WHERE group_token=?').get(raw);
+    if (gp) return gp;
+    gp = exDb.prepare('SELECT * FROM exhibition_group_passes WHERE UPPER(group_code)=UPPER(?) AND (? IS NULL OR event_id=?)').get(raw, eventId, eventId);
+    return gp || null;
+  }
+
+  function processGroupGateScan({ groupPass, event, counterName, headcountIncrement = 1, allowCapacityOverride = false, actorUserId, actorRole, clientScanId }) {
+    if (clientScanId) {
+      const dupClient = exDb.prepare('SELECT id, flag_status, scanned_at FROM exhibition_group_scans WHERE client_scan_id=?').get(clientScanId);
+      if (dupClient) {
+        return {
+          alreadySynced: true,
+          isGroupPass: true,
+          flagStatus: dupClient.flag_status,
+          message: 'Offline group scan already synced.',
+          groupSummary: {
+            id: groupPass.id,
+            groupCode: groupPass.group_code,
+            groupName: groupPass.group_name,
+            category: groupPass.category,
+            usedSlots: groupPass.used_slots,
+            maxSlots: groupPass.max_slots
+          }
+        };
+      }
+    }
+    if (!groupPass.active) {
+      return { error: 410, message: `Group QR ${groupPass.group_code} is inactive.` };
+    }
+    const inc = Math.max(1, Math.min(50, Number(headcountIncrement) || 1));
+    const nextUsed = groupPass.used_slots + inc;
+    if (nextUsed > groupPass.max_slots && !allowCapacityOverride) {
+      return {
+        error: 409,
+        isGroupPass: true,
+        capacityReached: true,
+        flagStatus: 'GROUP_CAPACITY_REACHED',
+        message: `Group Capacity Reached: ${groupPass.group_name} (${groupPass.used_slots}/${groupPass.max_slots} slots used). Cannot add ${inc} more without supervisor override.`,
+        groupSummary: {
+          id: groupPass.id,
+          groupCode: groupPass.group_code,
+          groupName: groupPass.group_name,
+          category: groupPass.category,
+          usedSlots: groupPass.used_slots,
+          maxSlots: groupPass.max_slots
+        }
+      };
+    }
+
+    const flagStatus = nextUsed > groupPass.max_slots ? 'CAPACITY_EXCEEDED_OVERRIDE' : 'GROUP_SLOT_OK';
+    exDb.exec('BEGIN');
+    try {
+      exDb.prepare('UPDATE exhibition_group_passes SET used_slots = used_slots + ? WHERE id=?').run(inc, groupPass.id);
+      exDb.prepare(`
+        INSERT INTO exhibition_group_scans (event_id, group_pass_id, headcount_increment, counter_name, scanned_by_user_id, flag_status, client_scan_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(event.id, groupPass.id, inc, counterName || 'VIP Entry Gate', actorUserId, flagStatus, clientScanId || null);
+      exDb.exec('COMMIT');
+    } catch (err) {
+      exDb.exec('ROLLBACK');
+      throw err;
+    }
+
+    const updated = exDb.prepare('SELECT * FROM exhibition_group_passes WHERE id=?').get(groupPass.id);
+    exAudit(event.id, actorUserId, actorRole, 'GATE_GROUP_SLOT_ENTRY', 'GROUP_PASS', groupPass.id, `${groupPass.group_code} +${inc} -> ${updated.used_slots}/${updated.max_slots}`);
+    return {
+      ok: true,
+      isGroupPass: true,
+      flagStatus,
+      scanType: 'GROUP_SLOT',
+      message: `Group Entry +${inc}: ${updated.group_name} (${updated.used_slots}/${updated.max_slots} slots used)`,
+      groupSummary: {
+        id: updated.id,
+        groupCode: updated.group_code,
+        groupName: updated.group_name,
+        category: updated.category,
+        coordinatorName: updated.coordinator_name,
+        usedSlots: updated.used_slots,
+        maxSlots: updated.max_slots,
+        remainingSlots: Math.max(0, updated.max_slots - updated.used_slots)
+      }
+    };
+  }
+
+  router.post('/gate/scan', exAuth('FIRST_CIRCLE_ADMIN', 'REG_VOLUNTEER', 'VIP_HANDLER'), (req, res) => {
+    const {
+      eventId, qrPayload, counterName = 'Main Gate', scanType = 'ENTRY', sessionName = null,
+      clientScanId = null, headcountIncrement = 1, allowCapacityOverride = false
+    } = req.body || {};
+    const targetEventId = req.exUser.event_id || eventId || null;
+
+    const groupPass = resolveGroupPassForScan(targetEventId, qrPayload);
+    if (groupPass) {
+      const event = exDb.prepare('SELECT * FROM exhibition_events WHERE id=?').get(groupPass.event_id);
+      const out = processGroupGateScan({
+        groupPass,
+        event,
+        counterName,
+        headcountIncrement,
+        allowCapacityOverride,
+        actorUserId: req.exUser.id,
+        actorRole: req.exUser.role,
+        clientScanId
+      });
+      if (out.error) return res.status(out.error).json(out);
+      return res.json(out);
+    }
+
+    const visitor = resolveVisitorForScan(targetEventId, qrPayload);
+    if (!visitor) return res.status(404).json({ message: 'Pass not found. Try Express Code (FC-XXXX), Group Code (GRP-XXXX), or 10-digit mobile.' });
+
+    const event = exDb.prepare('SELECT * FROM exhibition_events WHERE id=?').get(visitor.event_id);
+    const out = processGateScan({
+      visitor,
+      event,
+      counterName,
+      scanType,
+      sessionName,
+      actorUserId: req.exUser.id,
+      actorRole: req.exUser.role,
+      clientScanId
+    });
+    if (out.error) return res.status(out.error).json(out);
+    res.json(out);
+  });
+
+  router.post('/gate/sync-offline', exAuth('FIRST_CIRCLE_ADMIN', 'REG_VOLUNTEER', 'VIP_HANDLER'), (req, res) => {
+    const { scans = [], eventId } = req.body || {};
+    const results = [];
+    for (const s of scans) {
+      const targetEventId = req.exUser.event_id || eventId || null;
+      const groupPass = resolveGroupPassForScan(targetEventId, s.qrPayload);
+      if (groupPass) {
+        const event = exDb.prepare('SELECT * FROM exhibition_events WHERE id=?').get(groupPass.event_id);
+        const out = processGroupGateScan({
+          groupPass,
+          event,
+          counterName: s.counterName || 'Offline Counter',
+          headcountIncrement: s.headcountIncrement || 1,
+          allowCapacityOverride: true,
+          actorUserId: req.exUser.id,
+          actorRole: req.exUser.role,
+          clientScanId: s.clientScanId
+        });
+        results.push({ clientScanId: s.clientScanId, ...out });
+        continue;
+      }
+      const visitor = resolveVisitorForScan(targetEventId, s.qrPayload);
+      if (!visitor) {
+        results.push({ clientScanId: s.clientScanId, ok: false, message: 'Pass not found' });
+        continue;
+      }
+      const event = exDb.prepare('SELECT * FROM exhibition_events WHERE id=?').get(visitor.event_id);
+      const out = processGateScan({
+        visitor,
+        event,
+        counterName: s.counterName || 'Offline Counter',
+        scanType: s.scanType || 'ENTRY',
+        sessionName: s.sessionName || null,
+        actorUserId: req.exUser.id,
+        actorRole: req.exUser.role,
+        clientScanId: s.clientScanId
+      });
+      results.push({ clientScanId: s.clientScanId, ...out });
+    }
+    res.json({ synced: results.length, results });
+  });
+
+  router.post('/gate/assisted-register', exAuth('FIRST_CIRCLE_ADMIN', 'REG_VOLUNTEER', 'VIP_HANDLER'), async (req, res) => {
+    try {
+      const eventId = req.exUser.event_id || req.body?.eventId;
+      const ev = eventId
+        ? exDb.prepare('SELECT * FROM exhibition_events WHERE id=?').get(eventId)
+        : exDb.prepare("SELECT * FROM exhibition_events WHERE status='ACTIVE' ORDER BY id DESC LIMIT 1").get();
+      if (!ev) return res.status(404).json({ message: 'No active exhibition found' });
+
+      const result = registerVisitorCore({
+        event: ev,
+        body: { ...req.body, registration_type: req.body?.category === 'VIP' ? 'VIP_INVITE' : 'ASSISTED', auto_checkin: req.body?.auto_checkin !== false },
+        actorUserId: req.exUser.id,
+        actorRole: req.exUser.role,
+        req
+      });
+      if (result.error) return res.status(result.error).json(result);
+      res.status(201).json(result);
+    } catch (err) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  router.get('/gate/lookup', exAuth('FIRST_CIRCLE_ADMIN', 'REG_VOLUNTEER', 'VIP_HANDLER'), (req, res) => {
+    const q = String(req.query.q || '').trim();
+    const eventId = req.exUser.event_id || Number(req.query.eventId) || exDb.prepare('SELECT id FROM exhibition_events ORDER BY id DESC LIMIT 1').get()?.id;
+    if (!q || !eventId) return res.json([]);
+
+    const digits = q.replace(/\D/g, '');
+    let rows = [];
+    if (digits.length === 10) {
+      rows = exDb.prepare('SELECT * FROM exhibition_visitors WHERE event_id=? AND mobile_hmac=? AND dpdp_erased=0 LIMIT 10').all(eventId, hmacPII(digits));
+    } else if (digits.length === 4) {
+      rows = exDb.prepare('SELECT * FROM exhibition_visitors WHERE event_id=? AND mobile_last4=? AND dpdp_erased=0 LIMIT 15').all(eventId, digits);
+    } else {
+      rows = exDb.prepare('SELECT * FROM exhibition_visitors WHERE event_id=? AND dpdp_erased=0 AND (UPPER(express_code) LIKE UPPER(?) OR LOWER(name) LIKE LOWER(?)) ORDER BY id DESC LIMIT 15').all(eventId, `%${q}%`, `%${q}%`);
+    }
+    res.json(rows.map(buildGateVisitorSummary));
+  });
+
+  router.get('/gate/recent', exAuth('FIRST_CIRCLE_ADMIN', 'REG_VOLUNTEER', 'VIP_HANDLER'), (req, res) => {
+    const eventId = req.exUser.event_id || Number(req.query.eventId) || exDb.prepare('SELECT id FROM exhibition_events ORDER BY id DESC LIMIT 1').get()?.id;
+    if (!eventId) return res.json([]);
+    const individualRows = exDb.prepare(`
+      SELECT e.id, e.scan_type, e.counter_name, e.session_name, e.flag_status, e.scanned_at,
+             v.express_code, v.name, v.mobile_masked, v.company, v.category, v.is_vip, v.registration_type, v.entry_count,
+             0 as is_group
+      FROM exhibition_entries e
+      JOIN exhibition_visitors v ON v.id = e.visitor_id
+      WHERE e.event_id = ?
+      ORDER BY e.id DESC LIMIT 35
+    `).all(eventId);
+    const groupRows = exDb.prepare(`
+      SELECT gs.id + 1000000 as id, ('GROUP +' || gs.headcount_increment) as scan_type, gs.counter_name,
+             NULL as session_name, gs.flag_status, gs.scanned_at,
+             gp.group_code as express_code, gp.group_name as name,
+             (gp.used_slots || '/' || gp.max_slots || ' slots') as mobile_masked,
+             gp.coordinator_name as company, gp.category, 1 as is_vip, 'GROUP_QR' as registration_type,
+             gp.used_slots as entry_count, 1 as is_group
+      FROM exhibition_group_scans gs
+      JOIN exhibition_group_passes gp ON gp.id = gs.group_pass_id
+      WHERE gs.event_id = ?
+      ORDER BY gs.id DESC LIMIT 15
+    `).all(eventId);
+    const combined = [...individualRows, ...groupRows].sort((a, b) => String(b.scanned_at).localeCompare(String(a.scanned_at))).slice(0, 40);
+    res.json(combined);
+  });
+
+  // ==================== GROUP QR PASSES (MINISTERS, VIP DELEGATIONS, BUSLOADS) ====================
+  router.get('/public/group-pass/:groupToken', async (req, res) => {
+    const gp = exDb.prepare(`
+      SELECT gp.*, e.slug as event_slug, e.name as event_name, e.venue as event_venue, e.start_date, e.end_date,
+             e.organizer_name, e.processor_name, e.dpo_name, e.dpo_email, e.retention_days, e.retention_expires_at, e.notice_version
+      FROM exhibition_group_passes gp
+      JOIN exhibition_events e ON e.id = gp.event_id
+      WHERE gp.group_token = ?
+    `).get(req.params.groupToken);
+    if (!gp) return res.status(404).json({ message: 'Group Pass not found' });
+    const qrPayload = JSON.stringify({ t: 'SWAGATHAM_GRP', g: gp.group_token, gc: gp.group_code });
+    const qr = await QRCode.toDataURL(qrPayload, { margin: 1, width: 320 });
+    res.json({
+      groupPass: {
+        id: gp.id,
+        groupCode: gp.group_code,
+        groupToken: gp.group_token,
+        groupName: gp.group_name,
+        coordinatorName: gp.coordinator_name,
+        coordinatorMobileMasked: gp.coordinator_mobile_masked,
+        category: gp.category,
+        maxSlots: gp.max_slots,
+        usedSlots: gp.used_slots,
+        remainingSlots: Math.max(0, gp.max_slots - gp.used_slots),
+        active: Boolean(gp.active),
+        notes: gp.notes
+      },
+      event: {
+        slug: gp.event_slug,
+        name: gp.event_name,
+        venue: gp.event_venue,
+        startDate: gp.start_date,
+        endDate: gp.end_date,
+        dpdpNotice: formatEventNotice(gp)
+      },
+      qr
+    });
+  });
+
+  router.get('/admin/group-passes/:eventId', exAuth('FIRST_CIRCLE_ADMIN', 'VIP_HANDLER'), (req, res) => {
+    const eventId = Number(req.params.eventId);
+    if (!req.exUser.isCoreAdmin && req.exUser.event_id !== eventId) return res.status(403).json({ message: 'Forbidden' });
+    const rows = exDb.prepare(`
+      SELECT id, event_id, group_code, group_token, group_name, coordinator_name, coordinator_mobile_masked,
+             category, max_slots, used_slots, active, notes, created_at
+      FROM exhibition_group_passes
+      WHERE event_id = ?
+      ORDER BY id DESC
+    `).all(eventId);
+    const baseUrl = getAppBaseUrl(req);
+    res.json(rows.map(r => ({
+      ...r,
+      remaining_slots: Math.max(0, r.max_slots - r.used_slots),
+      groupUrl: `${baseUrl}/?groupPass=${r.group_token}`
+    })));
+  });
+
+  router.post('/admin/group-passes', exAuth('FIRST_CIRCLE_ADMIN', 'VIP_HANDLER'), async (req, res) => {
+    const eventId = req.exUser.isCoreAdmin ? Number(req.body?.event_id) : req.exUser.event_id;
+    const { group_name, coordinator_name = '', coordinator_mobile = '', category = 'OFFICIAL_DELEGATION', max_slots = 40, notes = '' } = req.body || {};
+    if (!eventId || !group_name) return res.status(400).json({ message: 'event_id and group_name are required' });
+
+    const slots = Math.max(1, Math.min(500, Number(max_slots) || 40));
+    const cleanMob = String(coordinator_mobile || '').replace(/\D/g, '');
+    const groupCode = 'GRP-' + crypto.randomInt(1000, 9999);
+    const groupToken = 'EXGRP-' + crypto.randomBytes(10).toString('hex').toUpperCase();
+
+    const ins = exDb.prepare(`
+      INSERT INTO exhibition_group_passes (
+        event_id, group_code, group_token, group_name, coordinator_name,
+        coordinator_mobile_enc, coordinator_mobile_masked, category, max_slots, notes
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      eventId, groupCode, groupToken, String(group_name).trim(), coordinator_name || null,
+      cleanMob ? encryptPII(cleanMob) : null, cleanMob ? maskMobile(cleanMob) : null,
+      category, slots, notes || null
+    );
+
+    const groupUrl = `${getAppBaseUrl(req)}/?groupPass=${groupToken}`;
+    const qrPayload = JSON.stringify({ t: 'SWAGATHAM_GRP', g: groupToken, gc: groupCode });
+    const qr = await QRCode.toDataURL(qrPayload, { margin: 1, width: 320 });
+    exAudit(eventId, req.exUser.id, req.exUser.role, 'GROUP_PASS_CREATED', 'GROUP_PASS', Number(ins.lastInsertRowid), `${groupCode} (${slots} slots)`);
+    res.status(201).json({ id: Number(ins.lastInsertRowid), groupCode, groupToken, groupUrl, qr, maxSlots: slots });
+  });
+
+  router.put('/admin/group-passes/:id', exAuth('FIRST_CIRCLE_ADMIN', 'VIP_HANDLER'), (req, res) => {
+    const gp = exDb.prepare('SELECT * FROM exhibition_group_passes WHERE id=?').get(req.params.id);
+    if (!gp) return res.status(404).json({ message: 'Group pass not found' });
+    if (!req.exUser.isCoreAdmin && req.exUser.event_id !== gp.event_id) return res.status(403).json({ message: 'Forbidden' });
+    const { max_slots, active, notes } = req.body || {};
+    exDb.prepare('UPDATE exhibition_group_passes SET max_slots=?, active=?, notes=? WHERE id=?').run(
+      max_slots != null ? Math.max(1, Number(max_slots)) : gp.max_slots,
+      active !== undefined ? (active ? 1 : 0) : gp.active,
+      notes !== undefined ? notes : gp.notes,
+      gp.id
+    );
+    res.json({ message: 'Group pass updated' });
+  });
+
+  router.get('/vip/guests', exAuth('FIRST_CIRCLE_ADMIN', 'VIP_HANDLER'), (req, res) => {
+    const eventId = req.exUser.event_id || Number(req.query.eventId) || exDb.prepare('SELECT id FROM exhibition_events ORDER BY id DESC LIMIT 1').get()?.id;
+    if (!eventId) return res.json([]);
+    const rows = exDb.prepare(`
+      SELECT id, express_code, pass_token, name, mobile_masked, company, designation, category, is_vip, entry_status, entry_count, first_entry_at, last_entry_at, created_at
+      FROM exhibition_visitors
+      WHERE event_id = ? AND (is_vip = 1 OR category = 'VIP' OR category = 'SPEAKER') AND dpdp_erased = 0
+      ORDER BY id DESC
+    `).all(eventId);
+    res.json(rows);
+  });
+
+  // ==================== EXHIBITOR PORTAL (ISOLATED LEAD CAPTURE) ====================
+  router.get('/exhibitor/profile', exAuth('EXHIBITOR'), async (req, res) => {
+    if (req.exUser.isCoreAdmin) {
+      return res.json({ adminPreview: true, message: 'Logged in as Core Admin. Select an exhibitor account in Admin console or log in as Exhibitor.' });
+    }
+    const u = exDb.prepare(`
+      SELECT u.id, u.name, u.username, u.stall_number, u.company_name, u.stall_token, u.event_id, e.name as event_name, e.slug as event_slug
+      FROM exhibition_users u
+      JOIN exhibition_events e ON e.id = u.event_id
+      WHERE u.id = ?
+    `).get(req.exUser.id);
+    const stallUrl = `${getAppBaseUrl(req)}/?stallConnect=${u.stall_token}`;
+    const stallQr = await QRCode.toDataURL(stallUrl, { margin: 1, width: 320 });
+    res.json({ ...u, stallUrl, stallQr });
+  });
+
+  router.post('/exhibitor/scan-visitor', exAuth('EXHIBITOR'), (req, res) => {
+    if (req.exUser.isCoreAdmin) return res.status(400).json({ message: 'Use an Exhibitor login to scan stall leads.' });
+    const { qrPayload, sharePin, sharedFields = ['name', 'mobile', 'email', 'company', 'designation'] } = req.body || {};
+    const visitor = resolveVisitorForScan(req.exUser.event_id, qrPayload);
+    if (!visitor) return res.status(404).json({ message: 'Visitor pass not found for this exhibition.' });
+    if (visitor.dpdp_erased) return res.status(400).json({ message: 'Visitor data has been erased under DPDP.' });
+
+    // DPDP Verification: Check general exhibitor consent AND require 4-digit Share PIN from visitor's pass
+    const consentRow = exDb.prepare(`
+      SELECT granted FROM dpdp_consent_logs
+      WHERE visitor_id=? AND purpose_code='EXHIBITOR_LEAD_SHARE' AND target_exhibitor_id IS NULL
+      ORDER BY id DESC LIMIT 1
+    `).get(visitor.id);
+
+    const hasGeneralConsent = consentRow && consentRow.granted === 1;
+    const pinMatches = sharePin && String(sharePin).trim() === String(visitor.share_pin);
+
+    if (!pinMatches && !hasGeneralConsent) {
+      return res.status(403).json({
+        requireVisitorAction: true,
+        message: 'DPDP Consent Required: This visitor has not enabled Exhibitor Lead Sharing. Ask them to confirm using their 4-digit Pass Share PIN or scan your Stall Connect QR.'
+      });
+    }
+    if (!pinMatches) {
+      return res.status(403).json({
+        requireSharePin: true,
+        visitorName: visitor.name,
+        message: `Ask ${visitor.name} for their 4-digit Pass Share PIN shown on their phone to confirm explicit consent for your stall.`
+      });
+    }
+
+    const ev = exDb.prepare('SELECT notice_version FROM exhibition_events WHERE id=?').get(req.exUser.event_id);
+    const allowedFieldSet = ['name', 'mobile', 'email', 'company', 'designation'];
+    const filteredFields = Array.isArray(sharedFields) ? sharedFields.filter(f => allowedFieldSet.includes(f)) : allowedFieldSet;
+    if (!filteredFields.includes('name')) filteredFields.unshift('name');
+
+    exDb.exec('BEGIN');
+    let leadId;
+    try {
+      const cIns = exDb.prepare(`
+        INSERT INTO dpdp_consent_logs (event_id, visitor_id, purpose_code, target_exhibitor_id, granted, notice_version, consent_channel)
+        VALUES (?, ?, 'SPECIFIC_EXHIBITOR', ?, 1, ?, 'EXHIBITOR_SCAN_WITH_PIN')
+      `).run(req.exUser.event_id, visitor.id, req.exUser.id, ev.notice_version);
+      const consentLogId = Number(cIns.lastInsertRowid);
+
+      const existingLead = exDb.prepare('SELECT id FROM exhibitor_leads WHERE event_id=? AND exhibitor_id=? AND visitor_id=?').get(req.exUser.event_id, req.exUser.id, visitor.id);
+      if (existingLead) {
+        exDb.prepare(`
+          UPDATE exhibitor_leads
+          SET capture_mode='EXHIBITOR_SCANNED_PASS', shared_fields_json=?, consent_log_id=?, lead_status='NEW', withdrawn_at=NULL, captured_at=CURRENT_TIMESTAMP
+          WHERE id=?
+        `).run(JSON.stringify(filteredFields), consentLogId, existingLead.id);
+        leadId = existingLead.id;
+      } else {
+        const lIns = exDb.prepare(`
+          INSERT INTO exhibitor_leads (event_id, exhibitor_id, visitor_id, capture_mode, shared_fields_json, consent_log_id, lead_status)
+          VALUES (?, ?, ?, 'EXHIBITOR_SCANNED_PASS', ?, ?, 'NEW')
+        `).run(req.exUser.event_id, req.exUser.id, visitor.id, JSON.stringify(filteredFields), consentLogId);
+        leadId = Number(lIns.lastInsertRowid);
+      }
+      exDb.exec('COMMIT');
+    } catch (err) {
+      exDb.exec('ROLLBACK');
+      throw err;
+    }
+
+    exAudit(req.exUser.event_id, req.exUser.id, 'EXHIBITOR', 'LEAD_CAPTURED_SCAN', 'LEAD', leadId, `Exhibitor ${req.exUser.company_name} scanned visitor ${visitor.express_code} with Share PIN`);
+    res.status(201).json({
+      message: `Lead captured for ${visitor.name} with verified DPDP consent.`,
+      lead: formatLeadForExhibitor(
+        exDb.prepare('SELECT * FROM exhibitor_leads WHERE id=?').get(leadId),
+        visitor
+      )
+    });
+  });
+
+  function formatLeadForExhibitor(lead, visitor) {
+    const withdrawn = lead.lead_status === 'CONSENT_WITHDRAWN' || visitor.dpdp_erased === 1;
+    if (withdrawn) {
+      return {
+        id: lead.id,
+        capture_mode: lead.capture_mode,
+        lead_status: 'CONSENT_WITHDRAWN',
+        captured_at: lead.captured_at,
+        withdrawn_at: lead.withdrawn_at || visitor.erased_at,
+        name: '[Redacted — Visitor Withdrew DPDP Consent]',
+        mobile: null,
+        email: null,
+        company: null,
+        designation: null,
+        notes: lead.notes
+      };
+    }
+    const fields = JSON.parse(lead.shared_fields_json || '["name"]');
+    return {
+      id: lead.id,
+      express_code: visitor.express_code,
+      capture_mode: lead.capture_mode,
+      lead_status: lead.lead_status,
+      shared_fields: fields,
+      captured_at: lead.captured_at,
+      name: fields.includes('name') ? visitor.name : 'Consented Visitor',
+      mobile: fields.includes('mobile') ? decryptPII(visitor.mobile_enc) : null,
+      email: fields.includes('email') ? decryptPII(visitor.email_enc) : null,
+      company: fields.includes('company') ? visitor.company : null,
+      designation: fields.includes('designation') ? visitor.designation : null,
+      category: visitor.category,
+      notes: lead.notes
+    };
+  }
+
+  router.get('/exhibitor/leads', exAuth('EXHIBITOR'), (req, res) => {
+    if (req.exUser.isCoreAdmin) return res.json([]);
+    const rows = exDb.prepare(`
+      SELECT l.*, v.express_code, v.name as v_name, v.mobile_enc, v.email_enc, v.company as v_company,
+             v.designation as v_designation, v.category, v.dpdp_erased, v.erased_at
+      FROM exhibitor_leads l
+      JOIN exhibition_visitors v ON v.id = l.visitor_id
+      WHERE l.exhibitor_id = ?
+      ORDER BY l.id DESC
+    `).all(req.exUser.id);
+
+    const formatted = rows.map(r => formatLeadForExhibitor(r, {
+      express_code: r.express_code,
+      name: r.v_name,
+      mobile_enc: r.mobile_enc,
+      email_enc: r.email_enc,
+      company: r.v_company,
+      designation: r.v_designation,
+      category: r.category,
+      dpdp_erased: r.dpdp_erased,
+      erased_at: r.erased_at
+    }));
+    res.json(formatted);
+  });
+
+  router.put('/exhibitor/leads/:leadId', exAuth('EXHIBITOR'), (req, res) => {
+    const lead = exDb.prepare('SELECT * FROM exhibitor_leads WHERE id=? AND exhibitor_id=?').get(req.params.leadId, req.exUser.id);
+    if (!lead) return res.status(404).json({ message: 'Lead not found in your stall account' });
+    if (lead.lead_status === 'CONSENT_WITHDRAWN') return res.status(400).json({ message: 'Cannot modify a withdrawn lead' });
+    const { lead_status, notes } = req.body || {};
+    const validStatuses = ['NEW', 'CONTACTED', 'QUALIFIED'];
+    const nextStatus = validStatuses.includes(lead_status) ? lead_status : lead.lead_status;
+    exDb.prepare('UPDATE exhibitor_leads SET lead_status=?, notes=? WHERE id=?').run(nextStatus, notes !== undefined ? String(notes) : lead.notes, lead.id);
+    res.json({ message: 'Lead updated' });
+  });
+
+  router.get('/exhibitor/leads/export', exAuth('EXHIBITOR'), (req, res) => {
+    if (req.exUser.isCoreAdmin) return res.status(400).json({ message: 'Log in as Exhibitor to export stall leads.' });
+    const rows = exDb.prepare(`
+      SELECT l.*, v.express_code, v.name as v_name, v.mobile_enc, v.email_enc, v.company as v_company,
+             v.designation as v_designation, v.category, v.dpdp_erased, v.erased_at
+      FROM exhibitor_leads l
+      JOIN exhibition_visitors v ON v.id = l.visitor_id
+      WHERE l.exhibitor_id = ? AND l.lead_status != 'CONSENT_WITHDRAWN' AND v.dpdp_erased = 0
+      ORDER BY l.id DESC
+    `).all(req.exUser.id);
+
+    const header = ['Express Code', 'Name', 'Mobile', 'Email', 'Company', 'Designation', 'Category', 'Capture Mode', 'Status', 'Notes', 'Captured At'];
+    const lines = [header.join(',')];
+    for (const r of rows) {
+      const f = formatLeadForExhibitor(r, {
+        express_code: r.express_code,
+        name: r.v_name,
+        mobile_enc: r.mobile_enc,
+        email_enc: r.email_enc,
+        company: r.v_company,
+        designation: r.v_designation,
+        category: r.category,
+        dpdp_erased: r.dpdp_erased,
+        erased_at: r.erased_at
+      });
+      lines.push([f.express_code, f.name, f.mobile, f.email, f.company, f.designation, f.category, f.capture_mode, f.lead_status, f.notes, f.captured_at].map(csvEscape).join(','));
+    }
+    exAudit(req.exUser.event_id, req.exUser.id, 'EXHIBITOR', 'EXPORT_STALL_LEADS', 'EXPORT', req.exUser.id, `Exported ${rows.length} consented leads`);
+    res.setHeader('Content-Type', 'text/csv');
+    res.setHeader('Content-Disposition', `attachment; filename="stall-leads-${req.exUser.stall_number || req.exUser.id}.csv"`);
+    res.send(lines.join('\n'));
+  });
+
+  // ==================== ORGANIZER & TECHNICAL ADMIN ROUTES ====================
+  router.get('/admin/events', exAuth('FIRST_CIRCLE_ADMIN'), (req, res) => {
+    const rows = req.exUser.isCoreAdmin
+      ? exDb.prepare('SELECT * FROM exhibition_events ORDER BY id DESC').all()
+      : exDb.prepare('SELECT * FROM exhibition_events WHERE id=?').all(req.exUser.event_id);
+    res.json(rows.map(ev => ({
+      ...ev,
+      sessions: JSON.parse(ev.sessions_json || '[]'),
+      categories: JSON.parse(ev.categories_json || '[]'),
+      dpdpNotice: formatEventNotice(ev)
+    })));
+  });
+
+  router.post('/admin/events', exAuth(), (req, res) => {
+    if (!req.exUser.isCoreAdmin && req.exUser.role !== 'FIRST_CIRCLE_ADMIN') {
+      return res.status(403).json({ message: 'Admin privileges required to create exhibitions' });
+    }
+    const {
+      slug, name, organizer_name = 'First Circle', processor_name = 'Spanadana Innovative Technologies',
+      venue = '', start_date, end_date, reentry_policy = 'FLAG_DUPLICATE', retention_days = 30,
+      dpo_name = 'Data Protection Officer', dpo_email = 'dpo@spandanatech.in',
+      sessions = ['Keynote Hall', 'Exhibition Floor'], categories = ['GENERAL', 'TRADE_BUYER', 'VIP', 'SPEAKER', 'MEDIA', 'DELEGATE']
+    } = req.body || {};
+
+    if (!name || !start_date || !end_date) return res.status(400).json({ message: 'Event name, start date, and end date are required' });
+    const cleanSlug = (slug || name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '-' + crypto.randomBytes(2).toString('hex');
+    const expDate = new Date(new Date(end_date).getTime() + Number(retention_days) * 86400000).toISOString().slice(0, 10);
+
+    const ins = exDb.prepare(`
+      INSERT INTO exhibition_events (
+        slug, name, organizer_name, processor_name, venue, start_date, end_date,
+        status, reentry_policy, retention_days, retention_expires_at,
+        dpo_name, dpo_email, sessions_json, categories_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?, ?, ?, ?, ?, ?)
+    `).run(cleanSlug, name.trim(), organizer_name, processor_name, venue, start_date, end_date, reentry_policy, Number(retention_days), expDate, dpo_name, dpo_email, JSON.stringify(sessions), JSON.stringify(categories));
+
+    const newId = Number(ins.lastInsertRowid);
+    exAudit(newId, req.exUser.id, req.exUser.role, 'EVENT_CREATED', 'EVENT', newId, `${name} (${cleanSlug})`);
+    res.status(201).json({ id: newId, slug: cleanSlug });
+  });
+
+  router.put('/admin/events/:id', exAuth('FIRST_CIRCLE_ADMIN'), (req, res) => {
+    const ev = exDb.prepare('SELECT * FROM exhibition_events WHERE id=?').get(req.params.id);
+    if (!ev) return res.status(404).json({ message: 'Event not found' });
+    if (!req.exUser.isCoreAdmin && req.exUser.event_id !== ev.id) return res.status(403).json({ message: 'Forbidden' });
+
+    const { status, reentry_policy, retention_days, dpo_name, dpo_email, venue, sessions } = req.body || {};
+    const nextRetDays = retention_days != null ? Number(retention_days) : ev.retention_days;
+    const expDate = new Date(new Date(ev.end_date).getTime() + nextRetDays * 86400000).toISOString().slice(0, 10);
+
+    exDb.prepare(`
+      UPDATE exhibition_events
+      SET status=?, reentry_policy=?, retention_days=?, retention_expires_at=?, dpo_name=?, dpo_email=?, venue=?, sessions_json=?
+      WHERE id=?
+    `).run(
+      status || ev.status,
+      reentry_policy || ev.reentry_policy,
+      nextRetDays,
+      expDate,
+      dpo_name || ev.dpo_name,
+      dpo_email || ev.dpo_email,
+      venue !== undefined ? venue : ev.venue,
+      sessions ? JSON.stringify(sessions) : ev.sessions_json,
+      ev.id
+    );
+    exAudit(ev.id, req.exUser.id, req.exUser.role, 'EVENT_UPDATED', 'EVENT', ev.id, `Status=${status || ev.status}, Policy=${reentry_policy || ev.reentry_policy}`);
+    res.json({ message: 'Exhibition configuration updated' });
+  });
+
+  // Exhibition Users Management (Exhibitors, Volunteers, VIP Handlers, Organizers)
+  router.get('/admin/users/:eventId', exAuth('FIRST_CIRCLE_ADMIN'), (req, res) => {
+    const eventId = Number(req.params.eventId);
+    if (!req.exUser.isCoreAdmin && req.exUser.event_id !== eventId) return res.status(403).json({ message: 'Forbidden' });
+    const rows = exDb.prepare('SELECT id, event_id, username, name, role, stall_number, company_name, stall_token, active, last_login, created_at FROM exhibition_users WHERE event_id=? ORDER BY id DESC').all(eventId);
+    res.json(rows);
+  });
+
+  router.post('/admin/users', exAuth('FIRST_CIRCLE_ADMIN'), (req, res) => {
+    const { event_id, username, password, name, role, stall_number = null, company_name = null } = req.body || {};
+    const targetEventId = req.exUser.isCoreAdmin ? Number(event_id) : req.exUser.event_id;
+    if (!targetEventId || !username || !password || !name || !role) {
+      return res.status(400).json({ message: 'event_id, username, password, name, and role are required' });
+    }
+    const validRoles = ['FIRST_CIRCLE_ADMIN', 'REG_VOLUNTEER', 'VIP_HANDLER', 'EXHIBITOR'];
+    if (!validRoles.includes(role)) return res.status(400).json({ message: 'Invalid exhibition role' });
+
+    const stallToken = role === 'EXHIBITOR' ? 'STALL-' + crypto.randomBytes(6).toString('hex').toUpperCase() : null;
+    try {
+      const ins = exDb.prepare(`
+        INSERT INTO exhibition_users (event_id, username, password_hash, name, role, stall_number, company_name, stall_token)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(targetEventId, username.trim(), bcrypt.hashSync(password, 10), name.trim(), role, stall_number, company_name, stallToken);
+      exAudit(targetEventId, req.exUser.id, req.exUser.role, 'EXHIBITION_USER_CREATED', 'USER', Number(ins.lastInsertRowid), `${username} (${role})`);
+      res.status(201).json({ id: Number(ins.lastInsertRowid), stallToken });
+    } catch (err) {
+      res.status(409).json({ message: err.message.includes('UNIQUE') ? 'Username already exists in exhibition portal' : err.message });
+    }
+  });
+
+  router.put('/admin/users/:id', exAuth('FIRST_CIRCLE_ADMIN'), (req, res) => {
+    const u = exDb.prepare('SELECT * FROM exhibition_users WHERE id=?').get(req.params.id);
+    if (!u) return res.status(404).json({ message: 'Exhibition user not found' });
+    if (!req.exUser.isCoreAdmin && req.exUser.event_id !== u.event_id) return res.status(403).json({ message: 'Forbidden' });
+    const { active, password, stall_number, company_name, name } = req.body || {};
+    exDb.prepare(`
+      UPDATE exhibition_users
+      SET active=?, password_hash=?, stall_number=?, company_name=?, name=?
+      WHERE id=?
+    `).run(
+      active !== undefined ? (active ? 1 : 0) : u.active,
+      password ? bcrypt.hashSync(password, 10) : u.password_hash,
+      stall_number !== undefined ? stall_number : u.stall_number,
+      company_name !== undefined ? company_name : u.company_name,
+      name || u.name,
+      u.id
+    );
+    res.json({ message: 'Exhibition user updated' });
+  });
+
+  // Event Analytics & Reporting (Section 4 of Concept Note)
+  router.get('/admin/analytics/:eventId', exAuth('FIRST_CIRCLE_ADMIN'), (req, res) => {
+    const eventId = Number(req.params.eventId);
+    if (!req.exUser.isCoreAdmin && req.exUser.event_id !== eventId) return res.status(403).json({ message: 'Forbidden' });
+
+    const totalRegistrations = exDb.prepare('SELECT COUNT(*) c FROM exhibition_visitors WHERE event_id=?').get(eventId).c;
+    const preRegistrations = exDb.prepare("SELECT COUNT(*) c FROM exhibition_visitors WHERE event_id=? AND registration_type='PRE_REGISTERED'").get(eventId).c;
+    const walkinRegistrations = exDb.prepare("SELECT COUNT(*) c FROM exhibition_visitors WHERE event_id=? AND registration_type='WALK_IN'").get(eventId).c;
+    const assistedRegistrations = exDb.prepare("SELECT COUNT(*) c FROM exhibition_visitors WHERE event_id=? AND registration_type='ASSISTED'").get(eventId).c;
+    const vipTotal = exDb.prepare('SELECT COUNT(*) c FROM exhibition_visitors WHERE event_id=? AND is_vip=1').get(eventId).c;
+
+    const uniqueEntries = exDb.prepare('SELECT COUNT(*) c FROM exhibition_visitors WHERE event_id=? AND entry_count > 0').get(eventId).c;
+    const vipEntries = exDb.prepare('SELECT COUNT(*) c FROM exhibition_visitors WHERE event_id=? AND is_vip=1 AND entry_count > 0').get(eventId).c;
+    const currentlyInside = exDb.prepare("SELECT COUNT(*) c FROM exhibition_visitors WHERE event_id=? AND entry_status='CHECKED_IN'").get(eventId).c;
+    const totalScans = exDb.prepare("SELECT COUNT(*) c FROM exhibition_entries WHERE event_id=? AND scan_type IN ('ENTRY','RE_ENTRY')").get(eventId).c;
+    const duplicateFlags = exDb.prepare("SELECT COUNT(*) c FROM exhibition_entries WHERE event_id=? AND flag_status='DUPLICATE_FLAGGED'").get(eventId).c;
+
+    const conversionRate = totalRegistrations > 0 ? Math.round((uniqueEntries / totalRegistrations) * 1000) / 10 : 0;
+
+    const byCategory = exDb.prepare(`
+      SELECT category, COUNT(*) as registered, SUM(CASE WHEN entry_count > 0 THEN 1 ELSE 0 END) as entered
+      FROM exhibition_visitors WHERE event_id=? GROUP BY category
+    `).all(eventId);
+
+    const hourlyFootfall = exDb.prepare(`
+      SELECT substr(scanned_at, 1, 13) || ':00' as hour_slot, COUNT(*) as count
+      FROM exhibition_entries
+      WHERE event_id=? AND scan_type IN ('ENTRY','RE_ENTRY')
+      GROUP BY hour_slot ORDER BY hour_slot ASC LIMIT 48
+    `).all(eventId);
+
+    const dailyFootfall = exDb.prepare(`
+      SELECT substr(scanned_at, 1, 10) as day, COUNT(*) as total_entries, COUNT(DISTINCT visitor_id) as unique_visitors
+      FROM exhibition_entries
+      WHERE event_id=? AND scan_type IN ('ENTRY','RE_ENTRY')
+      GROUP BY day ORDER BY day ASC
+    `).all(eventId);
+
+    const sessionAttendance = exDb.prepare(`
+      SELECT COALESCE(session_name, 'General') as session_name, COUNT(DISTINCT visitor_id) as unique_attendees, COUNT(*) as scans
+      FROM exhibition_entries
+      WHERE event_id=? AND scan_type='SESSION'
+      GROUP BY session_name
+    `).all(eventId);
+
+    const exhibitorEngagement = exDb.prepare(`
+      SELECT u.id, u.name, u.company_name, u.stall_number,
+             COUNT(l.id) as total_leads,
+             SUM(CASE WHEN l.lead_status != 'CONSENT_WITHDRAWN' THEN 1 ELSE 0 END) as active_leads,
+             SUM(CASE WHEN l.lead_status = 'CONSENT_WITHDRAWN' THEN 1 ELSE 0 END) as withdrawn_leads
+      FROM exhibition_users u
+      LEFT JOIN exhibitor_leads l ON l.exhibitor_id = u.id
+      WHERE u.event_id=? AND u.role='EXHIBITOR'
+      GROUP BY u.id
+      ORDER BY active_leads DESC
+    `).all(eventId);
+
+    const dpdpStats = {
+      erasedVisitors: exDb.prepare('SELECT COUNT(*) c FROM exhibition_visitors WHERE event_id=? AND dpdp_erased=1').get(eventId).c,
+      exhibitorOptIns: exDb.prepare("SELECT COUNT(DISTINCT visitor_id) c FROM dpdp_consent_logs WHERE event_id=? AND purpose_code='EXHIBITOR_LEAD_SHARE' AND granted=1").get(eventId).c,
+      consentWithdrawals: exDb.prepare("SELECT COUNT(*) c FROM dpdp_consent_logs WHERE event_id=? AND granted=0 AND withdrawn_at IS NOT NULL").get(eventId).c,
+      openGrievances: exDb.prepare("SELECT COUNT(*) c FROM dpdp_grievances WHERE event_id=? AND status!='RESOLVED'").get(eventId).c
+    };
+
+    res.json({
+      summary: {
+        totalRegistrations,
+        preRegistrations,
+        walkinRegistrations,
+        assistedRegistrations,
+        vipTotal,
+        uniqueEntries,
+        vipEntries,
+        currentlyInside,
+        totalScans,
+        duplicateFlags,
+        conversionRate
+      },
+      byCategory,
+      hourlyFootfall,
+      dailyFootfall,
+      sessionAttendance,
+      exhibitorEngagement,
+      dpdpStats
+    });
+  });
+
+  router.get('/admin/visitors/:eventId', exAuth('FIRST_CIRCLE_ADMIN'), (req, res) => {
+    const eventId = Number(req.params.eventId);
+    if (!req.exUser.isCoreAdmin && req.exUser.event_id !== eventId) return res.status(403).json({ message: 'Forbidden' });
+    const rows = exDb.prepare(`
+      SELECT id, express_code, pass_token, name, mobile_masked, email_masked, company, designation,
+             category, is_vip, registration_type, counter_id, entry_status, entry_count,
+             first_entry_at, last_entry_at, exit_at, dpdp_erased, erased_at, created_at
+      FROM exhibition_visitors
+      WHERE event_id=?
+      ORDER BY id DESC LIMIT 500
+    `).all(eventId);
+    res.json(rows);
+  });
+
+  router.get('/admin/grievances/:eventId', exAuth('FIRST_CIRCLE_ADMIN'), (req, res) => {
+    const eventId = Number(req.params.eventId);
+    if (!req.exUser.isCoreAdmin && req.exUser.event_id !== eventId) return res.status(403).json({ message: 'Forbidden' });
+    res.json(exDb.prepare('SELECT * FROM dpdp_grievances WHERE event_id=? ORDER BY id DESC').all(eventId));
+  });
+
+  router.put('/admin/grievances/:id', exAuth('FIRST_CIRCLE_ADMIN'), (req, res) => {
+    const g = exDb.prepare('SELECT * FROM dpdp_grievances WHERE id=?').get(req.params.id);
+    if (!g) return res.status(404).json({ message: 'Grievance not found' });
+    if (!req.exUser.isCoreAdmin && req.exUser.event_id !== g.event_id) return res.status(403).json({ message: 'Forbidden' });
+    const { status, resolution_notes } = req.body || {};
+    const nextStatus = ['OPEN', 'IN_REVIEW', 'RESOLVED'].includes(status) ? status : g.status;
+    const resolvedAt = nextStatus === 'RESOLVED' ? new Date().toISOString() : g.resolved_at;
+    exDb.prepare('UPDATE dpdp_grievances SET status=?, resolution_notes=?, resolved_at=? WHERE id=?').run(nextStatus, resolution_notes || g.resolution_notes, resolvedAt, g.id);
+    exAudit(g.event_id, req.exUser.id, req.exUser.role, 'DPDP_GRIEVANCE_UPDATED', 'GRIEVANCE', g.id, `${g.ref_code} -> ${nextStatus}`);
+    res.json({ message: 'Grievance updated' });
+  });
+
+  router.get('/admin/audit/:eventId', exAuth('FIRST_CIRCLE_ADMIN'), (req, res) => {
+    const eventId = Number(req.params.eventId);
+    if (!req.exUser.isCoreAdmin && req.exUser.event_id !== eventId) return res.status(403).json({ message: 'Forbidden' });
+    res.json(exDb.prepare('SELECT * FROM exhibition_audit_logs WHERE event_id=? OR event_id IS NULL ORDER BY id DESC LIMIT 300').all(eventId));
+  });
+
+  // ==================== DETACHABILITY & DPDP RETENTION LIFECYCLE ====================
+  router.get('/admin/events/:eventId/export', exAuth('FIRST_CIRCLE_ADMIN'), (req, res) => {
+    const eventId = Number(req.params.eventId);
+    if (!req.exUser.isCoreAdmin && req.exUser.event_id !== eventId) return res.status(403).json({ message: 'Forbidden' });
+    const ev = exDb.prepare('SELECT * FROM exhibition_events WHERE id=?').get(eventId);
+    if (!ev) return res.status(404).json({ message: 'Event not found' });
+
+    const format = req.query.format || 'json';
+    const visitors = exDb.prepare('SELECT * FROM exhibition_visitors WHERE event_id=? ORDER BY id ASC').all(eventId).map(v => ({
+      express_code: v.express_code,
+      name: v.name,
+      mobile: v.dpdp_erased ? null : decryptPII(v.mobile_enc),
+      email: v.dpdp_erased ? null : decryptPII(v.email_enc),
+      company: v.company,
+      designation: v.designation,
+      category: v.category,
+      is_vip: Boolean(v.is_vip),
+      registration_type: v.registration_type,
+      entry_status: v.entry_status,
+      entry_count: v.entry_count,
+      first_entry_at: v.first_entry_at,
+      dpdp_erased: Boolean(v.dpdp_erased),
+      created_at: v.created_at
+    }));
+
+    exAudit(eventId, req.exUser.id, req.exUser.role, 'EVENT_DATA_EXPORTED', 'EVENT', eventId, `Format=${format}, Rows=${visitors.length}`);
+
+    if (format === 'csv') {
+      const header = ['Express Code', 'Name', 'Mobile', 'Email', 'Company', 'Designation', 'Category', 'VIP', 'Reg Type', 'Entry Status', 'Entry Count', 'First Entry', 'DPDP Erased', 'Created At'];
+      const lines = [header.join(',')];
+      for (const v of visitors) {
+        lines.push([v.express_code, v.name, v.mobile, v.email, v.company, v.designation, v.category, v.is_vip, v.registration_type, v.entry_status, v.entry_count, v.first_entry_at, v.dpdp_erased, v.created_at].map(csvEscape).join(','));
+      }
+      res.setHeader('Content-Type', 'text/csv');
+      res.setHeader('Content-Disposition', `attachment; filename="exhibition-${ev.slug}-export.csv"`);
+      return res.send(lines.join('\n'));
+    }
+
+    const consents = exDb.prepare('SELECT * FROM dpdp_consent_logs WHERE event_id=?').all(eventId);
+    const entries = exDb.prepare('SELECT * FROM exhibition_entries WHERE event_id=?').all(eventId);
+    const grievances = exDb.prepare('SELECT * FROM dpdp_grievances WHERE event_id=?').all(eventId);
+    const auditLogs = exDb.prepare('SELECT * FROM exhibition_audit_logs WHERE event_id=?').all(eventId);
+
+    res.setHeader('Content-Type', 'application/json');
+    res.setHeader('Content-Disposition', `attachment; filename="exhibition-${ev.slug}-archive.json"`);
+    res.send(JSON.stringify({ exportedAt: new Date().toISOString(), event: ev, visitors, consents, entries, grievances, auditLogs }, null, 2));
+  });
+
+  // DPDP Retention Purge: Anonymizes all visitor PII while retaining aggregate analytics
+  router.post('/admin/events/:eventId/dpdp-purge', exAuth(), (req, res) => {
+    if (!req.exUser.isCoreAdmin && req.exUser.role !== 'FIRST_CIRCLE_ADMIN') {
+      return res.status(403).json({ message: 'Forbidden' });
+    }
+    const eventId = Number(req.params.eventId);
+    const now = new Date().toISOString();
+    let affected = 0;
+    exDb.exec('BEGIN');
+    try {
+      const r = exDb.prepare(`
+        UPDATE exhibition_visitors
+        SET name='[Purged per DPDP Retention]',
+            mobile_enc=NULL, mobile_hmac=NULL, mobile_masked='PURGED', mobile_last4=NULL,
+            email_enc=NULL, email_masked=NULL, company=NULL, designation=NULL,
+            dpdp_erased=1, erased_at=?, updated_at=CURRENT_TIMESTAMP
+        WHERE event_id=? AND dpdp_erased=0
+      `).run(now, eventId);
+      affected = Number(r.changes);
+      exDb.prepare("UPDATE exhibitor_leads SET lead_status='CONSENT_WITHDRAWN', withdrawn_at=? WHERE event_id=? AND lead_status!='CONSENT_WITHDRAWN'").run(now, eventId);
+      exDb.prepare("UPDATE exhibition_events SET status='ARCHIVED' WHERE id=?").run(eventId);
+      exDb.exec('COMMIT');
+    } catch (err) {
+      exDb.exec('ROLLBACK');
+      throw err;
+    }
+    exAudit(eventId, req.exUser.id, req.exUser.role, 'DPDP_RETENTION_PURGE', 'EVENT', eventId, `Anonymized ${affected} visitor records`);
+    res.json({ message: `DPDP Retention Purge complete. ${affected} visitor PII records anonymized; aggregate counts preserved.`, affected });
+  });
+
+  // Clean Detach: Removes the entire event & all linked tables from exhibitions.db and VACUUMs
+  router.delete('/admin/events/:eventId/detach', exAuth(), (req, res) => {
+    if (!req.exUser.isCoreAdmin) {
+      return res.status(403).json({ message: 'Only Core Swagatham Admin can detach an exhibition database slice.' });
+    }
+    const eventId = Number(req.params.eventId);
+    const ev = exDb.prepare('SELECT id, slug, name FROM exhibition_events WHERE id=?').get(eventId);
+    if (!ev) return res.status(404).json({ message: 'Event not found' });
+
+    exDb.exec('BEGIN');
+    try {
+      exDb.prepare('DELETE FROM exhibition_audit_logs WHERE event_id=?').run(eventId);
+      exDb.prepare('DELETE FROM exhibition_events WHERE id=?').run(eventId);
+      exDb.exec('COMMIT');
+    } catch (err) {
+      exDb.exec('ROLLBACK');
+      throw err;
+    }
+    try { exDb.exec('VACUUM'); } catch {}
+    res.json({ message: `Exhibition "${ev.name}" (${ev.slug}) cleanly detached and purged from exhibitions.db. Core vams.db untouched.` });
+  });
+
+  // Download the isolated exhibitions.db file directly for cold-storage / moving off-server
+  router.get('/admin/db-download', exAuth(), (req, res) => {
+    if (!req.exUser.isCoreAdmin) return res.status(403).json({ message: 'Core Swagatham Admin required' });
+    res.download(EXHIBITION_DB_PATH, 'swagatham-exhibitions-detached.db');
+  });
+
+  app.use('/api/exhibition', router);
+  console.log(`[Swagatham Exhibition] Standalone module mounted at /api/exhibition (DB: ${path.basename(EXHIBITION_DB_PATH)})`);
+}

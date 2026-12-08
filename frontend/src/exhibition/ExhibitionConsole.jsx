@@ -1,0 +1,1127 @@
+import React, { useEffect, useState } from 'react';
+import {
+  clearExSession,
+  clearOfflineScans,
+  exApi,
+  formatIstShort,
+  getExStoredUser,
+  getExToken,
+  getOfflineScans,
+  queueOfflineScan,
+  saveExSession
+} from './exhibitionApi.js';
+import { QrScannerBox } from './QrScanner.jsx';
+
+function ExhibitionLogin({ onLogin, onBackToCore }) {
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [err, setErr] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setLoading(true);
+    setErr('');
+    try {
+      const res = await exApi('/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ username, password })
+      });
+      saveExSession(res.token, res.user);
+      onLogin(res.user);
+    } catch (e2) {
+      setErr(e2.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="login-screen">
+      <div className="login-card" style={{ maxWidth: '430px' }}>
+        <div className="login-brand">
+          <div className="login-logo-box">
+            <img src="/logo.png" alt="Swagatham Logo" className="login-logo-img" />
+          </div>
+          <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--primary)', letterSpacing: '1px', textTransform: 'uppercase', marginBottom: '4px' }}>
+            Standalone Exhibition Suite
+          </div>
+          <p>Organizer, Volunteer, VIP &amp; Exhibitor Portal (Isolated DB)</p>
+        </div>
+
+        {err && <div className="alert-box alert-error">{err}</div>}
+
+        <form onSubmit={submit} autoComplete="off">
+          <div className="form-group">
+            <label className="form-label">Exhibition Username</label>
+            <input required className="form-control" placeholder="e.g. fc.admin, ex.volunteer, stall.a01" value={username} onChange={e => setUsername(e.target.value)} />
+          </div>
+          <div className="form-group">
+            <label className="form-label">Password</label>
+            <input required type="password" className="form-control" placeholder="Enter password" value={password} onChange={e => setPassword(e.target.value)} />
+          </div>
+          <button type="submit" className="btn-primary" style={{ width: '100%' }} disabled={loading}>
+            {loading ? 'Signing In...' : 'Sign In to Exhibition Portal'}
+          </button>
+        </form>
+
+        <div style={{ marginTop: '14px', paddingTop: '12px', borderTop: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px' }}>
+          <a href="/?exhibition=first-circle-2026" style={{ color: 'var(--primary)', fontWeight: 600, textDecoration: 'none' }}>
+            🎟️ Public Visitor Registration →
+          </a>
+          {onBackToCore && (
+            <button type="button" onClick={onBackToCore} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: '12px' }}>
+              ← Core Swagatham
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function ExhibitionConsole({ onExitToCore }) {
+  const [user, setUser] = useState(() => getExStoredUser());
+  const [events, setEvents] = useState([]);
+  const [selectedEventId, setSelectedEventId] = useState(null);
+  const [statusInfo, setStatusInfo] = useState(null);
+  const [tab, setTab] = useState('');
+
+  // Gate Scanner State
+  const [counterName, setCounterName] = useState('Main Gate - Counter 1');
+  const [scanType, setScanType] = useState('ENTRY');
+  const [sessionName, setSessionName] = useState('');
+  const [scanResult, setScanResult] = useState(null);
+  const [recentEntries, setRecentEntries] = useState([]);
+  const [lookupQuery, setLookupQuery] = useState('');
+  const [lookupResults, setLookupResults] = useState([]);
+  const [offlineScans, setOfflineScans] = useState(() => getOfflineScans());
+  const [walkInStandeeQr, setWalkInStandeeQr] = useState('');
+  const [showStandeeModal, setShowStandeeModal] = useState(false);
+
+  // Assisted Registration State
+  const [assistedForm, setAssistedForm] = useState({
+    name: '', mobile: '', email: '', company: '', category: 'GENERAL',
+    consent_entry: false, consent_exhibitor: false, consent_updates: false
+  });
+  const [assistedMsg, setAssistedMsg] = useState('');
+
+  // VIP State
+  const [vipGuests, setVipGuests] = useState([]);
+
+  // Exhibitor State
+  const [exProfile, setExProfile] = useState(null);
+  const [exLeads, setExLeads] = useState([]);
+  const [exhibitorScanPin, setExhibitorScanPin] = useState('');
+  const [pendingVisitorCode, setPendingVisitorCode] = useState('');
+  const [exScanMsg, setExScanMsg] = useState('');
+  const [fullScreenStallQr, setFullScreenStallQr] = useState(false);
+
+  // Admin & Analytics State
+  const [analytics, setAnalytics] = useState(null);
+  const [visitorsList, setVisitorsList] = useState([]);
+  const [exUsers, setExUsers] = useState([]);
+  const [grievances, setGrievances] = useState([]);
+  const [auditLogs, setAuditLogs] = useState([]);
+  const [adminMsg, setAdminMsg] = useState('');
+
+  // Create Event / User Forms
+  const [newEventForm, setNewEventForm] = useState({
+    name: '', venue: '', start_date: new Date().toISOString().slice(0, 10),
+    end_date: new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10),
+    reentry_policy: 'FLAG_DUPLICATE', retention_days: 30, dpo_email: 'dpo@spandanatech.in'
+  });
+  const [newUserForm, setNewUserForm] = useState({
+    username: '', password: '', name: '', role: 'EXHIBITOR', stall_number: '', company_name: ''
+  });
+
+  const isAdmin = user && (user.isCoreAdmin || user.role === 'SUPER_ADMIN' || user.role === 'FIRST_CIRCLE_ADMIN');
+  const isGateStaff = user && (isAdmin || user.role === 'REG_VOLUNTEER' || user.role === 'VIP_HANDLER');
+  const isVipStaff = user && (isAdmin || user.role === 'VIP_HANDLER');
+  const isExhibitor = user && user.role === 'EXHIBITOR';
+
+  useEffect(() => {
+    if (!user) return;
+    if (!tab) {
+      if (isExhibitor) setTab('exhibitor');
+      else if (user.role === 'VIP_HANDLER') setTab('vip');
+      else if (user.role === 'REG_VOLUNTEER') setTab('gate');
+      else setTab('analytics');
+    }
+    loadInitialData();
+  }, [user]);
+
+  const loadInitialData = async () => {
+    try {
+      const st = await exApi('/status');
+      setStatusInfo(st);
+    } catch {}
+    if (isAdmin) {
+      try {
+        const evs = await exApi('/admin/events');
+        setEvents(evs);
+        if (evs.length > 0 && !selectedEventId) setSelectedEventId(evs[0].id);
+      } catch {}
+    } else {
+      try {
+        const evs = await exApi('/public/events');
+        setEvents(evs);
+        if (evs.length > 0 && !selectedEventId) setSelectedEventId(evs[0].id);
+      } catch {}
+    }
+  };
+
+  const activeEvent = events.find(e => e.id === selectedEventId) || events[0] || null;
+
+  useEffect(() => {
+    if (!user || !activeEvent) return;
+    if (tab === 'gate') loadGateFeed();
+    if (tab === 'vip') loadVipGuests();
+    if (tab === 'exhibitor') loadExhibitorData();
+    if (tab === 'analytics') loadAnalytics();
+    if (tab === 'dpdp') loadAdminGovernance();
+  }, [tab, selectedEventId, events.length]);
+
+  const loadGateFeed = async () => {
+    if (!activeEvent) return;
+    try {
+      const rows = await exApi(`/gate/recent?eventId=${activeEvent.id}`);
+      setRecentEntries(rows);
+    } catch {}
+  };
+
+  const loadVipGuests = async () => {
+    if (!activeEvent) return;
+    try {
+      const rows = await exApi(`/vip/guests?eventId=${activeEvent.id}`);
+      setVipGuests(rows);
+    } catch {}
+  };
+
+  const loadExhibitorData = async () => {
+    try {
+      const prof = await exApi('/exhibitor/profile');
+      setExProfile(prof);
+      const leads = await exApi('/exhibitor/leads');
+      setExLeads(leads);
+    } catch {}
+  };
+
+  const loadAnalytics = async () => {
+    if (!activeEvent) return;
+    try {
+      const [an, vis] = await Promise.all([
+        exApi(`/admin/analytics/${activeEvent.id}`),
+        exApi(`/admin/visitors/${activeEvent.id}`)
+      ]);
+      setAnalytics(an);
+      setVisitorsList(vis);
+    } catch {}
+  };
+
+  const loadAdminGovernance = async () => {
+    if (!activeEvent) return;
+    try {
+      const [us, gr, au, st] = await Promise.all([
+        exApi(`/admin/users/${activeEvent.id}`),
+        exApi(`/admin/grievances/${activeEvent.id}`),
+        exApi(`/admin/audit/${activeEvent.id}`),
+        exApi('/status')
+      ]);
+      setExUsers(us);
+      setGrievances(gr);
+      setAuditLogs(au);
+      setStatusInfo(st);
+    } catch {}
+  };
+
+  const handleGateScan = async (qrPayload) => {
+    if (!activeEvent) return;
+    const clientScanId = `SCAN-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    try {
+      const res = await exApi('/gate/scan', {
+        method: 'POST',
+        body: JSON.stringify({
+          eventId: activeEvent.id,
+          qrPayload,
+          counterName,
+          scanType,
+          sessionName: scanType === 'SESSION' ? (sessionName || activeEvent.sessions?.[0] || 'Main Session') : null,
+          clientScanId
+        })
+      });
+      setScanResult({ ok: true, ...res });
+      loadGateFeed();
+    } catch (err) {
+      if (!navigator.onLine || err.message.includes('Failed to fetch')) {
+        const updated = queueOfflineScan({
+          eventId: activeEvent.id,
+          qrPayload,
+          counterName,
+          scanType,
+          sessionName,
+          clientScanId
+        });
+        setOfflineScans(updated);
+        setScanResult({
+          ok: true,
+          flagStatus: 'OFFLINE_QUEUED',
+          message: `Offline Mode: Scan cached locally (${updated.length} pending sync).`
+        });
+      } else {
+        setScanResult({ ok: false, message: err.message, data: err.data });
+      }
+    }
+  };
+
+  const syncOfflineScans = async () => {
+    if (offlineScans.length === 0) return;
+    try {
+      const res = await exApi('/gate/sync-offline', {
+        method: 'POST',
+        body: JSON.stringify({ eventId: activeEvent?.id, scans: offlineScans })
+      });
+      clearOfflineScans();
+      setOfflineScans([]);
+      setScanResult({ ok: true, message: `Synced ${res.synced} offline scans to exhibitions.db!` });
+      loadGateFeed();
+    } catch (err) {
+      setScanResult({ ok: false, message: 'Sync failed: ' + err.message });
+    }
+  };
+
+  const runLookup = async (q) => {
+    setLookupQuery(q);
+    if (!q.trim() || !activeEvent) { setLookupResults([]); return; }
+    try {
+      const rows = await exApi(`/gate/lookup?eventId=${activeEvent.id}&q=${encodeURIComponent(q.trim())}`);
+      setLookupResults(rows);
+    } catch {}
+  };
+
+  const openWalkInStandeeQr = async () => {
+    if (!activeEvent) return;
+    const url = `${window.location.origin}/?exhibition=${encodeURIComponent(activeEvent.slug)}&walkin=1&counter=${encodeURIComponent(counterName)}`;
+    const res = await exApi(`/public/qr?text=${encodeURIComponent(url)}`);
+    setWalkInStandeeQr(res.qr);
+    setShowStandeeModal(true);
+  };
+
+  const submitAssisted = async (e) => {
+    e.preventDefault();
+    setAssistedMsg('');
+    if (!assistedForm.consent_entry) {
+      setAssistedMsg('Error: Confirm visitor acknowledged DPDP notice & consented to Entry Registration.');
+      return;
+    }
+    try {
+      const res = await exApi('/gate/assisted-register', {
+        method: 'POST',
+        body: JSON.stringify({ ...assistedForm, eventId: activeEvent?.id, counter_id: counterName })
+      });
+      setAssistedMsg(`Checked in ${assistedForm.name}! Express Code: ${res.expressCode} | Stall Share PIN: ${res.sharePin}`);
+      setAssistedForm({ name: '', mobile: '', email: '', company: '', category: 'GENERAL', consent_entry: false, consent_exhibitor: false, consent_updates: false });
+      loadGateFeed();
+      if (tab === 'vip') loadVipGuests();
+    } catch (err) {
+      setAssistedMsg('Error: ' + err.message);
+    }
+  };
+
+  const submitExhibitorScan = async (qrPayload, pinOverride = null) => {
+    setExScanMsg('');
+    setPendingVisitorCode(qrPayload);
+    try {
+      const res = await exApi('/exhibitor/scan-visitor', {
+        method: 'POST',
+        body: JSON.stringify({ qrPayload, sharePin: pinOverride ?? exhibitorScanPin })
+      });
+      setExScanMsg(res.message);
+      setExhibitorScanPin('');
+      setPendingVisitorCode('');
+      loadExhibitorData();
+    } catch (err) {
+      setExScanMsg('Notice: ' + err.message);
+    }
+  };
+
+  const updateLead = async (leadId, patch) => {
+    try {
+      await exApi(`/exhibitor/leads/${leadId}`, { method: 'PUT', body: JSON.stringify(patch) });
+      loadExhibitorData();
+    } catch (err) {
+      alert(err.message);
+    }
+  };
+
+  const downloadAuthenticatedFile = async (apiPath, filename) => {
+    const res = await fetch(`/api/exhibition${apiPath}`, {
+      headers: { Authorization: `Bearer ${getExToken()}` }
+    });
+    if (!res.ok) {
+      const txt = await res.text();
+      alert('Download failed: ' + txt);
+      return;
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleLogout = () => {
+    clearExSession();
+    if (user?.isCoreAdmin && onExitToCore) {
+      onExitToCore();
+    } else {
+      setUser(null);
+    }
+  };
+
+  if (!user) {
+    return <ExhibitionLogin onLogin={setUser} onBackToCore={onExitToCore} />;
+  }
+
+  const navTabs = [
+    isGateStaff && { id: 'gate', label: '⚡ Gate Scanner & Desk' },
+    isVipStaff && { id: 'vip', label: '👑 VIP Protocol Desk' },
+    isExhibitor && { id: 'exhibitor', label: '🤝 Stall Lead Hub' },
+    isAdmin && { id: 'analytics', label: '📊 Event Analytics' },
+    isAdmin && { id: 'dpdp', label: '🛡️ Events, DPDP & Detach' }
+  ].filter(Boolean);
+
+  return (
+    <div style={{ minHeight: '100vh', background: 'var(--bg-app)', color: 'var(--text-main)' }}>
+      {/* Top Bar */}
+      <header style={{
+        background: 'var(--bg-card)', borderBottom: '1px solid var(--border-color)',
+        padding: '12px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap'
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+          <img src="/logo.png" alt="Swagatham" style={{ height: '34px' }} />
+          <div>
+            <div style={{ fontWeight: 800, fontSize: '16px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+              Swagatham Exhibition Suite
+              <span className="badge badge-approved" style={{ fontSize: '10px' }}>STANDALONE • {statusInfo?.isolatedDb || 'exhibitions.db'}</span>
+            </div>
+            <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+              {user.name} ({user.role}) {activeEvent ? `• ${activeEvent.name}` : ''}
+            </div>
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          {events.length > 0 && isAdmin && (
+            <select
+              className="form-control"
+              style={{ width: 'auto', minWidth: '210px', padding: '6px 10px', fontSize: '12px' }}
+              value={activeEvent?.id || ''}
+              onChange={e => setSelectedEventId(Number(e.target.value))}
+            >
+              {events.map(ev => <option key={ev.id} value={ev.id}>{ev.name} ({ev.status})</option>)}
+            </select>
+          )}
+          {activeEvent && (
+            <a
+              href={`/?exhibition=${encodeURIComponent(activeEvent.slug)}`}
+              target="_blank"
+              rel="noreferrer"
+              className="btn-secondary"
+              style={{ fontSize: '12px', textDecoration: 'none' }}
+            >
+              🔗 Public Reg Link
+            </a>
+          )}
+          {onExitToCore && (
+            <button type="button" className="btn-secondary" style={{ fontSize: '12px' }} onClick={onExitToCore}>
+              ← Core VAMS
+            </button>
+          )}
+          <button type="button" className="btn-secondary" style={{ fontSize: '12px', color: '#ef4444' }} onClick={handleLogout}>
+            Sign Out
+          </button>
+        </div>
+      </header>
+
+      {/* Navigation Tabs */}
+      <div style={{ background: 'var(--bg-card)', borderBottom: '1px solid var(--border-color)', padding: '0 20px', display: 'flex', gap: '6px', overflowX: 'auto' }}>
+        {navTabs.map(t => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setTab(t.id)}
+            style={{
+              padding: '12px 16px', border: 'none', background: 'transparent', cursor: 'pointer', fontSize: '13px', fontWeight: 700, whiteSpace: 'nowrap',
+              color: tab === t.id ? 'var(--primary)' : 'var(--text-muted)',
+              borderBottom: tab === t.id ? '3px solid var(--primary)' : '3px solid transparent'
+            }}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Main Content */}
+      <main style={{ maxWidth: '1280px', margin: '0 auto', padding: '20px' }}>
+
+        {/* ================= GATE SCANNER & ASSISTED DESK ================= */}
+        {tab === 'gate' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+            {offlineScans.length > 0 && (
+              <div className="alert-box" style={{ background: 'var(--warning-light)', border: '1px solid var(--warning-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span>📡 <strong>{offlineScans.length}</strong> offline gate scan(s) queued locally waiting for sync.</span>
+                <button type="button" className="btn-primary" onClick={syncOfflineScans}>Sync Now</button>
+              </div>
+            )}
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '18px' }}>
+              {/* Scanner Card */}
+              <div className="card" style={{ padding: '18px', borderRadius: '16px', background: 'var(--bg-card)', border: '1px solid var(--border-color)' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', gap: '8px', flexWrap: 'wrap' }}>
+                  <h3 style={{ margin: 0, fontSize: '16px' }}>⚡ Paperless Gate Entry Validator</h3>
+                  <button type="button" className="btn-secondary" style={{ fontSize: '12px' }} onClick={openWalkInStandeeQr}>
+                    📱 Show Walk-In Counter QR
+                  </button>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '12px' }}>
+                  <div>
+                    <label className="form-label">Counter / Gate</label>
+                    <select className="form-control" value={counterName} onChange={e => setCounterName(e.target.value)}>
+                      <option>Main Gate - Counter 1</option>
+                      <option>Main Gate - Counter 2</option>
+                      <option>VIP Entry Gate</option>
+                      <option>Assisted Desk</option>
+                      <option>Hall B Entry</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="form-label">Scan Action</label>
+                    <select className="form-control" value={scanType} onChange={e => setScanType(e.target.value)}>
+                      <option value="ENTRY">Entry / Re-Entry Check-In</option>
+                      <option value="EXIT">Gate Exit</option>
+                      <option value="SESSION">Session Attendance</option>
+                    </select>
+                  </div>
+                </div>
+
+                {scanType === 'SESSION' && (
+                  <div style={{ marginBottom: '12px' }}>
+                    <label className="form-label">Session Name</label>
+                    <select className="form-control" value={sessionName} onChange={e => setSessionName(e.target.value)}>
+                      {(activeEvent?.sessions || ['Keynote Hall']).map(s => <option key={s} value={s}>{s}</option>)}
+                    </select>
+                  </div>
+                )}
+
+                <QrScannerBox onScan={handleGateScan} />
+
+                {scanResult && (
+                  <div style={{
+                    marginTop: '14px', padding: '14px', borderRadius: '12px',
+                    background: !scanResult.ok ? 'var(--danger-light)'
+                      : (scanResult.flagStatus === 'VIP_PRIORITY' ? '#fef3c7'
+                        : (scanResult.flagStatus === 'DUPLICATE_FLAGGED' ? 'var(--warning-light)' : 'var(--success-light)')),
+                    border: '1px solid var(--border-color)'
+                  }}>
+                    <div style={{ fontWeight: 800, fontSize: '15px' }}>
+                      {scanResult.ok
+                        ? (scanResult.flagStatus === 'VIP_PRIORITY' ? '👑 ' : (scanResult.flagStatus === 'DUPLICATE_FLAGGED' ? '⚠️ ' : '✅ '))
+                        : '❌ '}
+                      {scanResult.message}
+                    </div>
+                    {scanResult.visitorSummary && (
+                      <div style={{ fontSize: '12px', marginTop: '6px', color: 'var(--text-muted)' }}>
+                        Code: <strong>{scanResult.visitorSummary.expressCode}</strong> &bull;
+                        Category: <strong>{scanResult.visitorSummary.category}</strong> &bull;
+                        Mobile: <strong>{scanResult.visitorSummary.mobileMasked}</strong> &bull;
+                        Entries: <strong>{scanResult.visitorSummary.entryCount}</strong>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Phone-Dead / Last-4 Quick Lookup */}
+                <div style={{ marginTop: '16px', paddingTop: '14px', borderTop: '1px solid var(--border-color)' }}>
+                  <label className="form-label">Phone Battery Dead? Lookup by Last 4 Mobile Digits / Name / Code</label>
+                  <input className="form-control" placeholder="Type 4 digits (e.g. 3210), name, or FC-..." value={lookupQuery} onChange={e => runLookup(e.target.value)} />
+                  {lookupResults.length > 0 && (
+                    <div style={{ marginTop: '8px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                      {lookupResults.map(r => (
+                        <div key={r.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 10px', borderRadius: '8px', background: 'var(--bg-card-subtle)', fontSize: '12px' }}>
+                          <div>
+                            <strong>{r.name}</strong> ({r.expressCode}) &bull; {r.mobileMasked} &bull; {r.category}
+                          </div>
+                          <button type="button" className="btn-primary" style={{ padding: '4px 10px', fontSize: '11px' }} onClick={() => handleGateScan(r.expressCode)}>
+                            Check In
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Assisted Counter Card */}
+              <div className="card" style={{ padding: '18px', borderRadius: '16px', background: 'var(--bg-card)', border: '1px solid var(--border-color)' }}>
+                <h3 style={{ margin: '0 0 10px', fontSize: '16px' }}>🙋 Assisted Counter / Instant Walk-In</h3>
+                <p style={{ margin: '0 0 12px', fontSize: '12px', color: 'var(--text-muted)' }}>
+                  For visitors without smartphones or needing volunteer assistance. Generates Express Code &amp; checks them in immediately with DPDP notice acknowledgment.
+                </p>
+                {assistedMsg && <div className={`alert-box ${assistedMsg.startsWith('Error') ? 'alert-error' : 'alert-success'}`} style={{ marginBottom: '10px', fontSize: '12px' }}>{assistedMsg}</div>}
+                <form onSubmit={submitAssisted} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  <div className="form-grid">
+                    <div className="form-group">
+                      <label className="form-label">Full Name *</label>
+                      <input required className="form-control" value={assistedForm.name} onChange={e => setAssistedForm(p => ({ ...p, name: e.target.value }))} />
+                    </div>
+                    <div className="form-group">
+                      <label className="form-label">Mobile (10 digits) *</label>
+                      <input required maxLength={10} className="form-control" value={assistedForm.mobile} onChange={e => setAssistedForm(p => ({ ...p, mobile: e.target.value.replace(/\D/g, '').slice(0, 10) }))} />
+                    </div>
+                    <div className="form-group">
+                      <label className="form-label">Company</label>
+                      <input className="form-control" value={assistedForm.company} onChange={e => setAssistedForm(p => ({ ...p, company: e.target.value }))} />
+                    </div>
+                    <div className="form-group">
+                      <label className="form-label">Category</label>
+                      <select className="form-control" value={assistedForm.category} onChange={e => setAssistedForm(p => ({ ...p, category: e.target.value }))}>
+                        {(activeEvent?.categories || ['GENERAL', 'TRADE_BUYER', 'VIP', 'DELEGATE']).map(c => <option key={c} value={c}>{c}</option>)}
+                      </select>
+                    </div>
+                  </div>
+                  <label style={{ display: 'flex', gap: '8px', fontSize: '12px', cursor: 'pointer' }}>
+                    <input type="checkbox" checked={assistedForm.consent_entry} onChange={e => setAssistedForm(p => ({ ...p, consent_entry: e.target.checked }))} />
+                    <span>[Required] Visitor informed of DPDP Notice &amp; consented to entry registration</span>
+                  </label>
+                  <label style={{ display: 'flex', gap: '8px', fontSize: '12px', cursor: 'pointer' }}>
+                    <input type="checkbox" checked={assistedForm.consent_exhibitor} onChange={e => setAssistedForm(p => ({ ...p, consent_exhibitor: e.target.checked }))} />
+                    <span>[Optional] Visitor opted in to exhibitor networking</span>
+                  </label>
+                  <button type="submit" className="btn-primary">Register &amp; Instant Check-In</button>
+                </form>
+              </div>
+            </div>
+
+            {/* Live Gate Feed */}
+            <div style={{ background: 'var(--bg-card)', borderRadius: '16px', padding: '18px', border: '1px solid var(--border-color)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                <h3 style={{ margin: 0, fontSize: '16px' }}>📡 Live Gate Activity Feed</h3>
+                <button type="button" className="btn-secondary" style={{ fontSize: '12px' }} onClick={loadGateFeed}>↻ Refresh</button>
+              </div>
+              <div style={{ overflowX: 'auto' }}>
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Time (IST)</th>
+                      <th>Code</th>
+                      <th>Visitor</th>
+                      <th>Category</th>
+                      <th>Counter / Type</th>
+                      <th>Status Flag</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {recentEntries.map(r => (
+                      <tr key={r.id}>
+                        <td>{formatIstShort(r.scanned_at)}</td>
+                        <td><code>{r.express_code}</code></td>
+                        <td><strong>{r.name}</strong> <span style={{ color: 'var(--text-muted)', fontSize: '11px' }}>{r.company || r.mobile_masked}</span></td>
+                        <td><span className={`badge ${r.is_vip ? 'badge-pending' : 'badge-approved'}`}>{r.category}</span></td>
+                        <td>{r.counter_name} ({r.scan_type}{r.session_name ? `: ${r.session_name}` : ''})</td>
+                        <td>
+                          <span className={`badge ${r.flag_status === 'DUPLICATE_FLAGGED' ? 'badge-pending' : (r.flag_status === 'VIP_PRIORITY' ? 'badge-waiting' : 'badge-approved')}`}>
+                            {r.flag_status}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                    {recentEntries.length === 0 && <tr><td colSpan={6} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>No gate scans recorded yet.</td></tr>}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ================= VIP PROTOCOL DESK ================= */}
+        {tab === 'vip' && (
+          <div style={{ background: 'var(--bg-card)', borderRadius: '16px', padding: '20px', border: '1px solid var(--border-color)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
+              <div>
+                <h3 style={{ margin: 0 }}>👑 VIP &amp; Dignitary Protocol Roster</h3>
+                <p style={{ margin: '4px 0 0', fontSize: '12px', color: 'var(--text-muted)' }}>Priority paperless reception for VIPs &amp; Keynote Speakers</p>
+              </div>
+              <button type="button" className="btn-secondary" onClick={loadVipGuests}>↻ Refresh</button>
+            </div>
+            <div style={{ overflowX: 'auto' }}>
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Code</th>
+                    <th>VIP Name</th>
+                    <th>Company / Title</th>
+                    <th>Category</th>
+                    <th>Status</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {vipGuests.map(g => (
+                    <tr key={g.id}>
+                      <td><code>{g.express_code}</code></td>
+                      <td><strong>{g.name}</strong><div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{g.mobile_masked}</div></td>
+                      <td>{g.company || '-'} {g.designation ? `(${g.designation})` : ''}</td>
+                      <td><span className="badge badge-pending">{g.category}</span></td>
+                      <td>{g.entry_status} ({g.entry_count}x)</td>
+                      <td>
+                        <button type="button" className="btn-primary" style={{ padding: '5px 12px', fontSize: '12px' }} onClick={() => handleGateScan(g.express_code)}>
+                          👑 Priority Check-In
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                  {vipGuests.length === 0 && <tr><td colSpan={6} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>No VIPs registered yet.</td></tr>}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* ================= EXHIBITOR STALL LEAD HUB ================= */}
+        {tab === 'exhibitor' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '18px' }}>
+              {/* Stall Reverse Connect QR */}
+              <div style={{ background: 'var(--bg-card)', borderRadius: '16px', padding: '18px', border: '1px solid var(--border-color)', textAlign: 'center' }}>
+                <h3 style={{ margin: '0 0 6px', fontSize: '16px' }}>📱 Reverse Connect Stall QR</h3>
+                <p style={{ margin: '0 0 12px', fontSize: '12px', color: 'var(--text-muted)' }}>
+                  Display this on your booth tablet/screen. Visitors scan it to share their selected contact fields with explicit DPDP consent — zero paper business cards!
+                </p>
+                {exProfile?.stallQr && (
+                  <img src={exProfile.stallQr} alt="Stall QR" style={{ width: '190px', height: '190px', borderRadius: '12px', border: '1px solid var(--border-color)' }} />
+                )}
+                <div style={{ marginTop: '8px', fontSize: '13px', fontWeight: 700 }}>
+                  {exProfile?.company_name} &bull; Stall {exProfile?.stall_number || '-'}
+                </div>
+                <div style={{ display: 'flex', gap: '8px', justifyContent: 'center', marginTop: '10px' }}>
+                  <button type="button" className="btn-primary" onClick={() => setFullScreenStallQr(true)}>🖥️ Booth Full-Screen QR</button>
+                  {exProfile?.stallUrl && (
+                    <button type="button" className="btn-secondary" onClick={() => navigator.clipboard?.writeText(exProfile.stallUrl)}>🔗 Copy Link</button>
+                  )}
+                </div>
+              </div>
+
+              {/* Exhibitor Scan Visitor Pass + Share PIN */}
+              <div style={{ background: 'var(--bg-card)', borderRadius: '16px', padding: '18px', border: '1px solid var(--border-color)' }}>
+                <h3 style={{ margin: '0 0 6px', fontSize: '16px' }}>📷 Scan Visitor Smart Pass (DPDP PIN Verified)</h3>
+                <p style={{ margin: '0 0 12px', fontSize: '12px', color: 'var(--text-muted)' }}>
+                  Enter the visitor's 4-digit <strong>Stall Share PIN</strong> shown on their phone pass before scanning to confirm explicit DPDP consent.
+                </p>
+                <div className="form-group" style={{ marginBottom: '10px' }}>
+                  <label className="form-label">Visitor's 4-Digit Share PIN (from their Digital Pass)</label>
+                  <input maxLength={4} className="form-control" style={{ maxWidth: '180px', fontFamily: 'var(--font-mono)', fontSize: '18px', letterSpacing: '4px' }} placeholder="1234" value={exhibitorScanPin} onChange={e => setExhibitorScanPin(e.target.value.replace(/\D/g, '').slice(0, 4))} />
+                </div>
+                <QrScannerBox
+                  placeholder="Scan visitor QR or enter Express Code (FC-...)"
+                  buttonLabel="Capture Consented Lead"
+                  onScan={(code) => submitExhibitorScan(code)}
+                />
+                {pendingVisitorCode && (
+                  <div style={{ marginTop: '8px', fontSize: '12px', color: 'var(--text-muted)' }}>
+                    Last scanned: <code>{pendingVisitorCode}</code> — if PIN was missing, enter it above and click Capture again.
+                  </div>
+                )}
+                {exScanMsg && <div className={`alert-box ${exScanMsg.startsWith('Notice') ? 'alert-error' : 'alert-success'}`} style={{ marginTop: '12px', fontSize: '12px' }}>{exScanMsg}</div>}
+              </div>
+            </div>
+
+            {/* Exhibitor Isolated Leads Table */}
+            <div style={{ background: 'var(--bg-card)', borderRadius: '16px', padding: '18px', border: '1px solid var(--border-color)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '16px' }}>📋 My Stall's Consented Leads ({exLeads.length})</h3>
+                  <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Strictly isolated to your stall. Leads withdrawn by visitors under DPDP are automatically redacted.</div>
+                </div>
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <button type="button" className="btn-secondary" onClick={loadExhibitorData}>↻ Refresh</button>
+                  <button type="button" className="btn-primary" onClick={() => downloadAuthenticatedFile('/exhibitor/leads/export', `stall-leads-${exProfile?.stall_number || 'export'}.csv`)}>
+                    ⬇️ Export My Leads (CSV)
+                  </button>
+                </div>
+              </div>
+              <div style={{ overflowX: 'auto' }}>
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Visitor</th>
+                      <th>Contact (Consented Only)</th>
+                      <th>Company</th>
+                      <th>Mode</th>
+                      <th>Status</th>
+                      <th>Notes</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {exLeads.map(l => (
+                      <tr key={l.id}>
+                        <td><strong>{l.name}</strong><div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{l.express_code || ''}</div></td>
+                        <td>{l.mobile || '-'}<div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{l.email || ''}</div></td>
+                        <td>{l.company || '-'} {l.designation ? `• ${l.designation}` : ''}</td>
+                        <td><span style={{ fontSize: '11px' }}>{l.capture_mode}</span></td>
+                        <td>
+                          {l.lead_status === 'CONSENT_WITHDRAWN' ? (
+                            <span className="badge badge-rejected">DPDP WITHDRAWN</span>
+                          ) : (
+                            <select className="form-control" style={{ padding: '4px 8px', fontSize: '12px' }} value={l.lead_status} onChange={e => updateLead(l.id, { lead_status: e.target.value })}>
+                              <option value="NEW">NEW</option>
+                              <option value="CONTACTED">CONTACTED</option>
+                              <option value="QUALIFIED">QUALIFIED</option>
+                            </select>
+                          )}
+                        </td>
+                        <td>
+                          {l.lead_status !== 'CONSENT_WITHDRAWN' && (
+                            <input
+                              className="form-control"
+                              style={{ padding: '4px 8px', fontSize: '12px', minWidth: '160px' }}
+                              defaultValue={l.notes || ''}
+                              placeholder="Follow-up notes..."
+                              onBlur={e => { if (e.target.value !== (l.notes || '')) updateLead(l.id, { notes: e.target.value }); }}
+                            />
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                    {exLeads.length === 0 && <tr><td colSpan={6} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>No leads captured yet.</td></tr>}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ================= EVENT ANALYTICS & REPORTING ================= */}
+        {tab === 'analytics' && analytics && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '12px' }}>
+              {[
+                { label: 'Total Registrations', val: analytics.summary.totalRegistrations, color: '#3b82f6' },
+                { label: 'Pre-Registered', val: analytics.summary.preRegistrations, color: '#6366f1' },
+                { label: 'Walk-In / Assisted', val: analytics.summary.walkinRegistrations + analytics.summary.assistedRegistrations, color: '#10b981' },
+                { label: 'Unique Entries', val: analytics.summary.uniqueEntries, color: '#059669' },
+                { label: 'Reg → Entry Conversion', val: `${analytics.summary.conversionRate}%`, color: '#8b5cf6' },
+                { label: 'VIP Entries / Total', val: `${analytics.summary.vipEntries} / ${analytics.summary.vipTotal}`, color: '#d97706' },
+                { label: 'Duplicate Flags', val: analytics.summary.duplicateFlags, color: '#ef4444' },
+                { label: 'DPDP Erasures / Open Grv', val: `${analytics.dpdpStats.erasedVisitors} / ${analytics.dpdpStats.openGrievances}`, color: '#0f172a' }
+              ].map(k => (
+                <div key={k.label} style={{ background: 'var(--bg-card)', padding: '14px 16px', borderRadius: '14px', border: '1px solid var(--border-color)', borderTop: `4px solid ${k.color}` }}>
+                  <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase' }}>{k.label}</div>
+                  <div style={{ fontSize: '24px', fontWeight: 900, marginTop: '4px' }}>{k.val}</div>
+                </div>
+              ))}
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '18px' }}>
+              <div style={{ background: 'var(--bg-card)', padding: '18px', borderRadius: '16px', border: '1px solid var(--border-color)' }}>
+                <h3 style={{ margin: '0 0 12px', fontSize: '15px' }}>Category Breakdown</h3>
+                {analytics.byCategory.map(c => (
+                  <div key={c.category} style={{ marginBottom: '10px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', marginBottom: '4px' }}>
+                      <strong>{c.category}</strong>
+                      <span>{c.entered} entered / {c.registered} registered</span>
+                    </div>
+                    <div style={{ height: '8px', background: 'var(--bg-card-subtle)', borderRadius: '999px', overflow: 'hidden' }}>
+                      <div style={{ width: `${c.registered ? (c.entered / c.registered) * 100 : 0}%`, height: '100%', background: 'var(--primary)' }} />
+                    </div>
+                  </div>
+                ))}
+                {analytics.byCategory.length === 0 && <p style={{ fontSize: '12px', color: 'var(--text-muted)' }}>No registrations yet.</p>}
+              </div>
+
+              <div style={{ background: 'var(--bg-card)', padding: '18px', borderRadius: '16px', border: '1px solid var(--border-color)' }}>
+                <h3 style={{ margin: '0 0 12px', fontSize: '15px' }}>Exhibitor Engagement (Lead Counts Only — DPDP Safe)</h3>
+                <table className="data-table">
+                  <thead>
+                    <tr><th>Company</th><th>Stall</th><th>Active Leads</th><th>Withdrawn</th></tr>
+                  </thead>
+                  <tbody>
+                    {analytics.exhibitorEngagement.map(ex => (
+                      <tr key={ex.id}>
+                        <td><strong>{ex.company_name || ex.name}</strong></td>
+                        <td>{ex.stall_number || '-'}</td>
+                        <td>{ex.active_leads || 0}</td>
+                        <td>{ex.withdrawn_leads || 0}</td>
+                      </tr>
+                    ))}
+                    {analytics.exhibitorEngagement.length === 0 && <tr><td colSpan={4} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>No exhibitors configured.</td></tr>}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div style={{ background: 'var(--bg-card)', padding: '18px', borderRadius: '16px', border: '1px solid var(--border-color)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                <h3 style={{ margin: 0, fontSize: '15px' }}>Registered Visitors (DPDP Masked View)</h3>
+                <button type="button" className="btn-secondary" onClick={() => downloadAuthenticatedFile(`/admin/events/${activeEvent.id}/export?format=csv`, `${activeEvent.slug}-report.csv`)}>
+                  ⬇️ Export Event CSV
+                </button>
+              </div>
+              <div style={{ overflowX: 'auto' }}>
+                <table className="data-table">
+                  <thead>
+                    <tr><th>Code</th><th>Name</th><th>Mobile (Masked)</th><th>Company</th><th>Type</th><th>Status</th><th>Entries</th></tr>
+                  </thead>
+                  <tbody>
+                    {visitorsList.map(v => (
+                      <tr key={v.id}>
+                        <td><code>{v.express_code}</code></td>
+                        <td><strong>{v.name}</strong></td>
+                        <td>{v.mobile_masked}</td>
+                        <td>{v.company || '-'}</td>
+                        <td>{v.registration_type} ({v.category})</td>
+                        <td><span className={`badge ${v.dpdp_erased ? 'badge-rejected' : 'badge-approved'}`}>{v.dpdp_erased ? 'DPDP ERASED' : v.entry_status}</span></td>
+                        <td>{v.entry_count}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ================= EVENTS, ACCOUNTS, DPDP & DETACH CENTER ================= */}
+        {tab === 'dpdp' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+            {adminMsg && <div className="alert-box alert-success">{adminMsg}</div>}
+
+            {/* Isolation & Detach Lifecycle Panel */}
+            <div style={{ background: 'var(--bg-card)', padding: '18px', borderRadius: '16px', border: '2px solid var(--primary)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px' }}>
+                <div>
+                  <h3 style={{ margin: '0 0 4px', fontSize: '16px' }}>🔌 Data Isolation, DPDP Retention &amp; Clean Detach Center</h3>
+                  <p style={{ margin: 0, fontSize: '12px', color: 'var(--text-muted)' }}>
+                    All exhibition records live in isolated <code>backend/{statusInfo?.isolatedDb || 'exhibitions.db'}</code> ({Math.round((statusInfo?.dbSizeBytes || 0) / 1024)} KB) with AES-256-GCM PII encryption — <strong>zero tables shared with core vams.db</strong>.
+                  </p>
+                </div>
+                {activeEvent && (
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                    <button type="button" className="btn-secondary" onClick={() => downloadAuthenticatedFile(`/admin/events/${activeEvent.id}/export?format=json`, `${activeEvent.slug}-archive.json`)}>
+                      📦 Export Full JSON Archive
+                    </button>
+                    {user.isCoreAdmin && (
+                      <button type="button" className="btn-secondary" onClick={() => downloadAuthenticatedFile('/admin/db-download', 'swagatham-exhibitions-detached.db')}>
+                        💾 Download Standalone .db
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ color: '#b45309', borderColor: '#fde68a' }}
+                      onClick={async () => {
+                        if (!window.confirm('Run DPDP Retention Purge? All visitor PII for this event will be irreversibly anonymized while keeping aggregate footfall counts.')) return;
+                        const r = await exApi(`/admin/events/${activeEvent.id}/dpdp-purge`, { method: 'POST' });
+                        setAdminMsg(r.message);
+                        loadAdminGovernance();
+                      }}
+                    >
+                      🧹 Enforce DPDP Retention Purge
+                    </button>
+                    {user.isCoreAdmin && (
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        style={{ background: '#dc2626', color: '#fff', border: 'none' }}
+                        onClick={async () => {
+                          if (!window.confirm(`DETACH "${activeEvent.name}"? Export first! This deletes the entire event slice from exhibitions.db and VACUUMs.`)) return;
+                          const r = await exApi(`/admin/events/${activeEvent.id}/detach`, { method: 'DELETE' });
+                          setAdminMsg(r.message);
+                          setSelectedEventId(null);
+                          loadInitialData();
+                        }}
+                      >
+                        🔌 Detach &amp; Wipe Event
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '18px' }}>
+              {/* Create Exhibition Event */}
+              <div style={{ background: 'var(--bg-card)', padding: '18px', borderRadius: '16px', border: '1px solid var(--border-color)' }}>
+                <h3 style={{ margin: '0 0 10px', fontSize: '15px' }}>➕ Create New Standalone Exhibition</h3>
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    const res = await exApi('/admin/events', { method: 'POST', body: JSON.stringify(newEventForm) });
+                    setAdminMsg(`Created exhibition slug: ${res.slug}`);
+                    setNewEventForm({ ...newEventForm, name: '', venue: '' });
+                    loadInitialData();
+                  }}
+                  style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}
+                >
+                  <input required className="form-control" placeholder="Exhibition Name" value={newEventForm.name} onChange={e => setNewEventForm(p => ({ ...p, name: e.target.value }))} />
+                  <input className="form-control" placeholder="Venue" value={newEventForm.venue} onChange={e => setNewEventForm(p => ({ ...p, venue: e.target.value }))} />
+                  <div className="form-grid">
+                    <input required type="date" className="form-control" value={newEventForm.start_date} onChange={e => setNewEventForm(p => ({ ...p, start_date: e.target.value }))} />
+                    <input required type="date" className="form-control" value={newEventForm.end_date} onChange={e => setNewEventForm(p => ({ ...p, end_date: e.target.value }))} />
+                  </div>
+                  <div className="form-grid">
+                    <select className="form-control" value={newEventForm.reentry_policy} onChange={e => setNewEventForm(p => ({ ...p, reentry_policy: e.target.value }))}>
+                      <option value="FLAG_DUPLICATE">Flag Re-entries</option>
+                      <option value="ALLOW_MULTIPLE">Allow Multiple Entries</option>
+                      <option value="SINGLE_ENTRY">Block Duplicate Entry</option>
+                    </select>
+                    <input type="number" min={1} max={365} className="form-control" title="DPDP Retention Days" value={newEventForm.retention_days} onChange={e => setNewEventForm(p => ({ ...p, retention_days: e.target.value }))} />
+                  </div>
+                  <button type="submit" className="btn-primary">Create Exhibition</button>
+                </form>
+              </div>
+
+              {/* Provision Exhibition Users (Exhibitor / Volunteer / VIP) */}
+              <div style={{ background: 'var(--bg-card)', padding: '18px', borderRadius: '16px', border: '1px solid var(--border-color)' }}>
+                <h3 style={{ margin: '0 0 10px', fontSize: '15px' }}>👤 Add Exhibition Staff / Exhibitor Account</h3>
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    await exApi('/admin/users', { method: 'POST', body: JSON.stringify({ ...newUserForm, event_id: activeEvent?.id }) });
+                    setAdminMsg(`Account ${newUserForm.username} created in isolated exhibition DB.`);
+                    setNewUserForm({ username: '', password: '', name: '', role: 'EXHIBITOR', stall_number: '', company_name: '' });
+                    loadAdminGovernance();
+                  }}
+                  style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}
+                >
+                  <div className="form-grid">
+                    <input required className="form-control" placeholder="Username (e.g. stall.c02)" value={newUserForm.username} onChange={e => setNewUserForm(p => ({ ...p, username: e.target.value }))} />
+                    <input required type="password" className="form-control" placeholder="Password" value={newUserForm.password} onChange={e => setNewUserForm(p => ({ ...p, password: e.target.value }))} />
+                    <input required className="form-control" placeholder="Full Name" value={newUserForm.name} onChange={e => setNewUserForm(p => ({ ...p, name: e.target.value }))} />
+                    <select className="form-control" value={newUserForm.role} onChange={e => setNewUserForm(p => ({ ...p, role: e.target.value }))}>
+                      <option value="EXHIBITOR">EXHIBITOR</option>
+                      <option value="REG_VOLUNTEER">REG_VOLUNTEER</option>
+                      <option value="VIP_HANDLER">VIP_HANDLER</option>
+                      <option value="FIRST_CIRCLE_ADMIN">FIRST_CIRCLE_ADMIN</option>
+                    </select>
+                  </div>
+                  {newUserForm.role === 'EXHIBITOR' && (
+                    <div className="form-grid">
+                      <input className="form-control" placeholder="Stall # (e.g. C-02)" value={newUserForm.stall_number} onChange={e => setNewUserForm(p => ({ ...p, stall_number: e.target.value }))} />
+                      <input className="form-control" placeholder="Company Name" value={newUserForm.company_name} onChange={e => setNewUserForm(p => ({ ...p, company_name: e.target.value }))} />
+                    </div>
+                  )}
+                  <button type="submit" className="btn-primary">Create Exhibition User</button>
+                </form>
+
+                <div style={{ marginTop: '12px', maxHeight: '180px', overflowY: 'auto' }}>
+                  {exUsers.map(u => (
+                    <div key={u.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid var(--border-color)', fontSize: '12px' }}>
+                      <span><strong>{u.username}</strong> ({u.role}) {u.stall_number ? `• Stall ${u.stall_number}` : ''}</span>
+                      <span className={`badge ${u.active ? 'badge-approved' : 'badge-rejected'}`}>{u.active ? 'Active' : 'Disabled'}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* DPDP Grievances Queue */}
+            <div style={{ background: 'var(--bg-card)', padding: '18px', borderRadius: '16px', border: '1px solid var(--border-color)' }}>
+              <h3 style={{ margin: '0 0 10px', fontSize: '15px' }}>📩 DPDP Grievance Redressal Queue ({grievances.length})</h3>
+              {grievances.length === 0 ? (
+                <p style={{ margin: 0, fontSize: '12px', color: 'var(--text-muted)' }}>No DPDP grievances filed.</p>
+              ) : (
+                <table className="data-table">
+                  <thead><tr><th>Ref</th><th>Complainant</th><th>Category</th><th>Description</th><th>Status</th><th>Resolve</th></tr></thead>
+                  <tbody>
+                    {grievances.map(g => (
+                      <tr key={g.id}>
+                        <td><code>{g.ref_code}</code></td>
+                        <td>{g.complainant_name} <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{g.contact_masked}</div></td>
+                        <td>{g.category}</td>
+                        <td style={{ maxWidth: '280px' }}>{g.description}</td>
+                        <td><span className="badge badge-pending">{g.status}</span></td>
+                        <td>
+                          {g.status !== 'RESOLVED' && (
+                            <button
+                              type="button"
+                              className="btn-primary"
+                              style={{ padding: '4px 10px', fontSize: '11px' }}
+                              onClick={async () => {
+                                const note = window.prompt('Resolution notes for visitor:') || 'Reviewed and resolved by DPO.';
+                                await exApi(`/admin/grievances/${g.id}`, { method: 'PUT', body: JSON.stringify({ status: 'RESOLVED', resolution_notes: note }) });
+                                loadAdminGovernance();
+                              }}
+                            >
+                              Mark Resolved
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+
+            {/* Exhibition Audit Trail */}
+            <div style={{ background: 'var(--bg-card)', padding: '18px', borderRadius: '16px', border: '1px solid var(--border-color)' }}>
+              <h3 style={{ margin: '0 0 10px', fontSize: '15px' }}>📜 Exhibition Audit Trail (Isolated)</h3>
+              <div style={{ maxHeight: '240px', overflowY: 'auto' }}>
+                <table className="data-table">
+                  <thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Details</th></tr></thead>
+                  <tbody>
+                    {auditLogs.map(a => (
+                      <tr key={a.id}>
+                        <td>{formatIstShort(a.created_at)}</td>
+                        <td>{a.actor_role}</td>
+                        <td><code>{a.action}</code></td>
+                        <td>{a.details}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* Walk-In Counter Standee QR Modal (Zero Paper Given to Visitors) */}
+      {showStandeeModal && (
+        <div className="modal-overlay" onClick={() => setShowStandeeModal(false)}>
+          <div className="pass-card" style={{ maxWidth: '420px', textAlign: 'center', padding: '24px' }} onClick={e => e.stopPropagation()}>
+            <h3 style={{ margin: '0 0 6px' }}>⚡ Counter Walk-In Standee QR</h3>
+            <p style={{ fontSize: '12px', color: 'var(--text-muted)', margin: '0 0 14px' }}>
+              Keep this QR on a counter tablet or single reusable standee. Walk-in visitors scan it with their phone, consent under DPDP, and flash their green live screen to walk in — zero paper passes!
+            </p>
+            {walkInStandeeQr && <img src={walkInStandeeQr} alt="Walk-In Kiosk QR" style={{ width: '240px', height: '240px' }} />}
+            <div style={{ marginTop: '10px', fontWeight: 700 }}>{counterName}</div>
+            <button type="button" className="btn-primary" style={{ marginTop: '14px', width: '100%' }} onClick={() => setShowStandeeModal(false)}>Close</button>
+          </div>
+        </div>
+      )}
+
+      {/* Full-Screen Exhibitor Stall QR Modal */}
+      {fullScreenStallQr && exProfile && (
+        <div className="modal-overlay" onClick={() => setFullScreenStallQr(false)}>
+          <div className="pass-card" style={{ maxWidth: '460px', textAlign: 'center', padding: '28px' }} onClick={e => e.stopPropagation()}>
+            <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--primary)', textTransform: 'uppercase' }}>
+              Scan to Connect • Paperless Business Card
+            </div>
+            <h2 style={{ margin: '6px 0 4px' }}>{exProfile.company_name}</h2>
+            <div style={{ fontSize: '15px', fontWeight: 700, marginBottom: '14px' }}>Stall {exProfile.stall_number || '-'}</div>
+            <img src={exProfile.stallQr} alt="Booth Reverse Connect QR" style={{ width: '270px', height: '270px' }} />
+            <p style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '10px' }}>
+              Scan with your phone camera &rarr; select which contact details to share &rarr; instant DPDP-consented handshake.
+            </p>
+            <button type="button" className="btn-primary" style={{ marginTop: '12px', width: '100%' }} onClick={() => setFullScreenStallQr(false)}>Exit Full Screen</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

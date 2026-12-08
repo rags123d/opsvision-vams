@@ -10,6 +10,7 @@ import { fileURLToPath } from 'url';
 import nodemailer from 'nodemailer';
 import crypto from 'crypto';
 import fs from 'fs';
+import { mountExhibitionModule } from './exhibitionModule.js';
 
 dotenv.config();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -2483,5 +2484,7 @@ app.get('/api/public/email-preview', (req, res) => {
   res.setHeader('Content-Type', 'text/html');
   res.send(html);
 });
+
+mountExhibitionModule(app, { secret });
 
 app.listen(process.env.PORT || 8000, () => console.log(`OpsVision VAMS API running on http://localhost:${process.env.PORT || 8000}`));
