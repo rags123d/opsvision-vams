@@ -1687,9 +1687,10 @@ export function mountExhibitionModule(app, { secret }) {
     }
     const {
       slug, name, organizer_name = 'First Circle', processor_name = 'Spanadana Innovative Technologies',
-      venue = '', start_date, end_date, reentry_policy = 'FLAG_DUPLICATE', retention_days = 30,
+      venue = 'Crimson Lotus Building Conference Hall', start_date, end_date, reentry_policy = 'ALLOW_MULTIPLE', retention_days = 30,
       dpo_name = 'Data Protection Officer', dpo_email = 'dpo@spandanatech.in',
-      sessions = ['Keynote Hall', 'Exhibition Floor'], categories = ['GENERAL', 'TRADE_BUYER', 'VIP', 'SPEAKER', 'MEDIA', 'DELEGATE']
+      sessions = ['Keynote Hall', 'Main Exhibition Hall (144 Stalls)', 'Santhe Marketplace'],
+      categories = ['GENERAL', 'FARMER', 'TRADE_BUYER', 'VIP', 'SPEAKER', 'MEDIA', 'DELEGATE']
     } = req.body || {};
 
     if (!name || !start_date || !end_date) return res.status(400).json({ message: 'Event name, start date, and end date are required' });
@@ -1741,12 +1742,12 @@ export function mountExhibitionModule(app, { secret }) {
   router.get('/admin/users/:eventId', exAuth('FIRST_CIRCLE_ADMIN'), (req, res) => {
     const eventId = Number(req.params.eventId);
     if (!req.exUser.isCoreAdmin && req.exUser.event_id !== eventId) return res.status(403).json({ message: 'Forbidden' });
-    const rows = exDb.prepare('SELECT id, event_id, username, name, role, stall_number, company_name, stall_token, active, last_login, created_at FROM exhibition_users WHERE event_id=? ORDER BY id DESC').all(eventId);
+    const rows = exDb.prepare('SELECT id, event_id, username, name, role, stall_number, stall_type, company_name, stall_token, active, last_login, created_at FROM exhibition_users WHERE event_id=? ORDER BY id DESC').all(eventId);
     res.json(rows);
   });
 
   router.post('/admin/users', exAuth('FIRST_CIRCLE_ADMIN'), (req, res) => {
-    const { event_id, username, password, name, role, stall_number = null, company_name = null } = req.body || {};
+    const { event_id, username, password, name, role, stall_number = null, stall_type = 'MAIN_STALL', company_name = null } = req.body || {};
     const targetEventId = req.exUser.isCoreAdmin ? Number(event_id) : req.exUser.event_id;
     if (!targetEventId || !username || !password || !name || !role) {
       return res.status(400).json({ message: 'event_id, username, password, name, and role are required' });
@@ -1755,16 +1756,51 @@ export function mountExhibitionModule(app, { secret }) {
     if (!validRoles.includes(role)) return res.status(400).json({ message: 'Invalid exhibition role' });
 
     const stallToken = role === 'EXHIBITOR' ? 'STALL-' + crypto.randomBytes(6).toString('hex').toUpperCase() : null;
+    const effectiveStallType = role === 'EXHIBITOR' ? (stall_type === 'SANTHE' ? 'SANTHE' : 'MAIN_STALL') : null;
     try {
       const ins = exDb.prepare(`
-        INSERT INTO exhibition_users (event_id, username, password_hash, name, role, stall_number, company_name, stall_token)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(targetEventId, username.trim(), bcrypt.hashSync(password, 10), name.trim(), role, stall_number, company_name, stallToken);
+        INSERT INTO exhibition_users (event_id, username, password_hash, name, role, stall_number, stall_type, company_name, stall_token)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(targetEventId, username.trim(), bcrypt.hashSync(password, 10), name.trim(), role, stall_number, effectiveStallType, company_name, stallToken);
       exAudit(targetEventId, req.exUser.id, req.exUser.role, 'EXHIBITION_USER_CREATED', 'USER', Number(ins.lastInsertRowid), `${username} (${role})`);
       res.status(201).json({ id: Number(ins.lastInsertRowid), stallToken });
     } catch (err) {
       res.status(409).json({ message: err.message.includes('UNIQUE') ? 'Username already exists in exhibition portal' : err.message });
     }
+  });
+
+  // Bulk Onboard 144+ Main Stalls & Santhe Stalls
+  router.post('/admin/stalls/bulk', exAuth('FIRST_CIRCLE_ADMIN'), (req, res) => {
+    const targetEventId = req.exUser.isCoreAdmin ? Number(req.body?.event_id) : req.exUser.event_id;
+    const { stalls = [] } = req.body || {};
+    if (!targetEventId || !Array.isArray(stalls) || stalls.length === 0) {
+      return res.status(400).json({ message: 'event_id and non-empty stalls array required' });
+    }
+    const ins = exDb.prepare(`
+      INSERT INTO exhibition_users (event_id, username, password_hash, name, role, stall_number, stall_type, company_name, stall_token)
+      VALUES (?, ?, ?, ?, 'EXHIBITOR', ?, ?, ?, ?)
+    `);
+    let created = 0;
+    const skipped = [];
+    const generated = [];
+    for (const s of stalls) {
+      const uname = String(s.username || '').trim();
+      if (!uname || !s.name) { skipped.push({ username: uname, reason: 'Missing username or name' }); continue; }
+      const rawPw = s.password && String(s.password).length >= 8
+        ? String(s.password)
+        : `Stl#${crypto.randomBytes(3).toString('hex')}!${crypto.randomInt(10, 99)}`;
+      const stallToken = 'STALL-' + crypto.randomBytes(6).toString('hex').toUpperCase();
+      const sType = s.stall_type === 'SANTHE' ? 'SANTHE' : 'MAIN_STALL';
+      try {
+        ins.run(targetEventId, uname, bcrypt.hashSync(rawPw, 10), String(s.name).trim(), s.stall_number || null, sType, s.company_name || s.name, stallToken);
+        created++;
+        generated.push({ username: uname, stall_number: s.stall_number || null, stall_type: sType, password: rawPw, stallToken });
+      } catch (e) {
+        skipped.push({ username: uname, reason: e.message.includes('UNIQUE') ? 'Duplicate username' : e.message });
+      }
+    }
+    exAudit(targetEventId, req.exUser.id, req.exUser.role, 'BULK_STALLS_IMPORTED', 'USER', targetEventId, `Created=${created}, Skipped=${skipped.length}`);
+    res.status(201).json({ created, skipped, generated });
   });
 
   router.put('/admin/users/:id', exAuth('FIRST_CIRCLE_ADMIN'), (req, res) => {
@@ -1787,7 +1823,17 @@ export function mountExhibitionModule(app, { secret }) {
     res.json({ message: 'Exhibition user updated' });
   });
 
-  // Event Analytics & Reporting (Section 4 of Concept Note)
+  // Event Analytics & Reporting (Section 4 + MOM Minute/Hourly/Peak/Group/Reconciliation)
+  function toIstBuckets(ts) {
+    let s = String(ts || '').trim();
+    if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(s)) s = s.replace(' ', 'T') + 'Z';
+    const d = new Date(s);
+    if (isNaN(d.getTime())) return null;
+    const ist = new Date(d.getTime() + 330 * 60000);
+    const iso = ist.toISOString(); // YYYY-MM-DDTHH:MM:SS
+    return { day: iso.slice(0, 10), hour: iso.slice(0, 13).replace('T', ' ') + ':00', minute: iso.slice(11, 16) + ' (' + iso.slice(5, 10) + ')' };
+  }
+
   router.get('/admin/analytics/:eventId', exAuth('FIRST_CIRCLE_ADMIN'), (req, res) => {
     const eventId = Number(req.params.eventId);
     if (!req.exUser.isCoreAdmin && req.exUser.event_id !== eventId) return res.status(403).json({ message: 'Forbidden' });
@@ -1804,6 +1850,13 @@ export function mountExhibitionModule(app, { secret }) {
     const totalScans = exDb.prepare("SELECT COUNT(*) c FROM exhibition_entries WHERE event_id=? AND scan_type IN ('ENTRY','RE_ENTRY')").get(eventId).c;
     const duplicateFlags = exDb.prepare("SELECT COUNT(*) c FROM exhibition_entries WHERE event_id=? AND flag_status='DUPLICATE_FLAGGED'").get(eventId).c;
 
+    const groupStats = exDb.prepare(`
+      SELECT COUNT(*) as totalGroupPasses,
+             COALESCE(SUM(max_slots), 0) as totalAllocatedSlots,
+             COALESCE(SUM(used_slots), 0) as totalGroupCheckins
+      FROM exhibition_group_passes WHERE event_id=?
+    `).get(eventId);
+
     const conversionRate = totalRegistrations > 0 ? Math.round((uniqueEntries / totalRegistrations) * 1000) / 10 : 0;
 
     const byCategory = exDb.prepare(`
@@ -1811,19 +1864,46 @@ export function mountExhibitionModule(app, { secret }) {
       FROM exhibition_visitors WHERE event_id=? GROUP BY category
     `).all(eventId);
 
-    const hourlyFootfall = exDb.prepare(`
-      SELECT substr(scanned_at, 1, 13) || ':00' as hour_slot, COUNT(*) as count
-      FROM exhibition_entries
-      WHERE event_id=? AND scan_type IN ('ENTRY','RE_ENTRY')
-      GROUP BY hour_slot ORDER BY hour_slot ASC LIMIT 48
-    `).all(eventId);
+    // Aggregate IST minute-by-minute, hourly, and daily footfall combining individual + group scans
+    const rawEntries = exDb.prepare("SELECT visitor_id, scanned_at FROM exhibition_entries WHERE event_id=? AND scan_type IN ('ENTRY','RE_ENTRY') ORDER BY id ASC").all(eventId);
+    const rawGroupScans = exDb.prepare('SELECT headcount_increment, scanned_at FROM exhibition_group_scans WHERE event_id=? ORDER BY id ASC').all(eventId);
 
-    const dailyFootfall = exDb.prepare(`
-      SELECT substr(scanned_at, 1, 10) as day, COUNT(*) as total_entries, COUNT(DISTINCT visitor_id) as unique_visitors
-      FROM exhibition_entries
-      WHERE event_id=? AND scan_type IN ('ENTRY','RE_ENTRY')
-      GROUP BY day ORDER BY day ASC
-    `).all(eventId);
+    const hourMap = new Map();
+    const minMap = new Map();
+    const dayMap = new Map();
+
+    const bump = (ts, inc, visitorId = null) => {
+      const b = toIstBuckets(ts);
+      if (!b) return;
+      hourMap.set(b.hour, (hourMap.get(b.hour) || 0) + inc);
+      minMap.set(b.minute, (minMap.get(b.minute) || 0) + inc);
+      const dObj = dayMap.get(b.day) || { day: b.day, total_entries: 0, group_headcount: 0, uniqueSet: new Set() };
+      dObj.total_entries += inc;
+      if (visitorId) dObj.uniqueSet.add(visitorId);
+      else dObj.group_headcount += inc;
+      dayMap.set(b.day, dObj);
+    };
+
+    for (const r of rawEntries) bump(r.scanned_at, 1, r.visitor_id);
+    for (const g of rawGroupScans) bump(g.scanned_at, g.headcount_increment, null);
+
+    const hourlyFootfall = Array.from(hourMap.entries()).map(([hour_slot, count]) => ({ hour_slot, count })).slice(-48);
+    const minuteFootfall = Array.from(minMap.entries()).map(([minute_slot, count]) => ({ minute_slot, count })).slice(-60);
+    const dailyFootfall = Array.from(dayMap.values()).map(d => ({
+      day: d.day,
+      total_entries: d.total_entries,
+      unique_visitors: d.uniqueSet.size,
+      group_headcount: d.group_headcount
+    }));
+
+    let peakHour = null;
+    for (const h of hourlyFootfall) {
+      if (!peakHour || h.count > peakHour.count) peakHour = h;
+    }
+    let peakMinute = null;
+    for (const m of minuteFootfall) {
+      if (!peakMinute || m.count > peakMinute.count) peakMinute = m;
+    }
 
     const sessionAttendance = exDb.prepare(`
       SELECT COALESCE(session_name, 'General') as session_name, COUNT(DISTINCT visitor_id) as unique_attendees, COUNT(*) as scans
@@ -1833,7 +1913,7 @@ export function mountExhibitionModule(app, { secret }) {
     `).all(eventId);
 
     const exhibitorEngagement = exDb.prepare(`
-      SELECT u.id, u.name, u.company_name, u.stall_number,
+      SELECT u.id, u.name, u.company_name, u.stall_number, u.stall_type,
              COUNT(l.id) as total_leads,
              SUM(CASE WHEN l.lead_status != 'CONSENT_WITHDRAWN' THEN 1 ELSE 0 END) as active_leads,
              SUM(CASE WHEN l.lead_status = 'CONSENT_WITHDRAWN' THEN 1 ELSE 0 END) as withdrawn_leads
@@ -1862,16 +1942,75 @@ export function mountExhibitionModule(app, { secret }) {
         vipEntries,
         currentlyInside,
         totalScans,
+        totalVerifiedFootfall: totalScans + (groupStats.totalGroupCheckins || 0),
         duplicateFlags,
-        conversionRate
+        conversionRate,
+        ...groupStats
       },
+      peakHour,
+      peakMinute,
       byCategory,
+      minuteFootfall,
       hourlyFootfall,
       dailyFootfall,
       sessionAttendance,
       exhibitorEngagement,
       dpdpStats
     });
+  });
+
+  // ==================== MULTI-SOURCE FOOTFALL RECONCILIATION (QR + DFMD + CCTV + WI-FI) ====================
+  router.get('/admin/reconciliation/:eventId', exAuth('FIRST_CIRCLE_ADMIN'), (req, res) => {
+    const eventId = Number(req.params.eventId);
+    if (!req.exUser.isCoreAdmin && req.exUser.event_id !== eventId) return res.status(403).json({ message: 'Forbidden' });
+    const logs = exDb.prepare('SELECT * FROM footfall_reconciliation_logs WHERE event_id=? ORDER BY id DESC LIMIT 100').all(eventId);
+    const liveQrEntries = exDb.prepare("SELECT COUNT(*) c FROM exhibition_entries WHERE event_id=? AND scan_type IN ('ENTRY','RE_ENTRY')").get(eventId).c;
+    const liveUniqueVisitors = exDb.prepare('SELECT COUNT(*) c FROM exhibition_visitors WHERE event_id=? AND entry_count > 0').get(eventId).c;
+    const liveGroupHeadcount = exDb.prepare('SELECT COALESCE(SUM(used_slots),0) c FROM exhibition_group_passes WHERE event_id=?').get(eventId).c;
+    res.json({
+      liveSnapshot: { liveQrEntries, liveUniqueVisitors, liveGroupHeadcount, totalVerifiedQr: liveQrEntries + liveGroupHeadcount },
+      logs
+    });
+  });
+
+  router.post('/admin/reconciliation', exAuth('FIRST_CIRCLE_ADMIN'), (req, res) => {
+    const eventId = req.exUser.isCoreAdmin ? Number(req.body?.event_id) : req.exUser.event_id;
+    const { window_date, window_label, dfmd_count = null, cctv_ai_count = null, wifi_device_count = null, gap_notes = '' } = req.body || {};
+    if (!eventId || !window_label) return res.status(400).json({ message: 'event_id and window_label are required' });
+
+    const day = window_date || new Date().toISOString().slice(0, 10);
+    const qrEntries = exDb.prepare("SELECT COUNT(*) c FROM exhibition_entries WHERE event_id=? AND scan_type IN ('ENTRY','RE_ENTRY')").get(eventId).c;
+    const qrUnique = exDb.prepare('SELECT COUNT(*) c FROM exhibition_visitors WHERE event_id=? AND entry_count > 0').get(eventId).c;
+    const groupHead = exDb.prepare('SELECT COALESCE(SUM(used_slots),0) c FROM exhibition_group_passes WHERE event_id=?').get(eventId).c;
+
+    const ins = exDb.prepare(`
+      INSERT INTO footfall_reconciliation_logs (
+        event_id, window_date, window_label, qr_verified_entries, qr_unique_visitors, group_qr_headcount,
+        dfmd_count, cctv_ai_count, wifi_device_count, gap_notes, recorded_by_user_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      eventId, day, String(window_label).trim(), qrEntries, qrUnique, groupHead,
+      dfmd_count !== '' && dfmd_count != null ? Number(dfmd_count) : null,
+      cctv_ai_count !== '' && cctv_ai_count != null ? Number(cctv_ai_count) : null,
+      wifi_device_count !== '' && wifi_device_count != null ? Number(wifi_device_count) : null,
+      gap_notes || null, req.exUser.id
+    );
+    exAudit(eventId, req.exUser.id, req.exUser.role, 'RECONCILIATION_LOGGED', 'RECONCILIATION', Number(ins.lastInsertRowid), `${day} ${window_label}`);
+    res.status(201).json({ id: Number(ins.lastInsertRowid) });
+  });
+
+  router.get('/admin/reconciliation/:eventId/export', exAuth('FIRST_CIRCLE_ADMIN'), (req, res) => {
+    const eventId = Number(req.params.eventId);
+    if (!req.exUser.isCoreAdmin && req.exUser.event_id !== eventId) return res.status(403).json({ message: 'Forbidden' });
+    const rows = exDb.prepare('SELECT * FROM footfall_reconciliation_logs WHERE event_id=? ORDER BY id ASC').all(eventId);
+    const header = ['Date', 'Window', 'QR Verified Entries', 'QR Unique Visitors', 'Group QR Headcount', 'DFMD Count', 'CCTV/AI Count', 'Wi-Fi Devices', 'Data Gap Notes', 'Recorded At'];
+    const lines = [header.join(',')];
+    for (const r of rows) {
+      lines.push([r.window_date, r.window_label, r.qr_verified_entries, r.qr_unique_visitors, r.group_qr_headcount, r.dfmd_count, r.cctv_ai_count, r.wifi_device_count, r.gap_notes, r.created_at].map(csvEscape).join(','));
+    }
+    res.setHeader('Content-Type', 'text/csv');
+    res.setHeader('Content-Disposition', `attachment; filename="footfall-reconciliation-event-${eventId}.csv"`);
+    res.send(lines.join('\n'));
   });
 
   router.get('/admin/visitors/:eventId', exAuth('FIRST_CIRCLE_ADMIN'), (req, res) => {

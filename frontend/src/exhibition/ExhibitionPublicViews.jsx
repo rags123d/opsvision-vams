@@ -3,6 +3,7 @@ import { exApi, formatIstShort, loadOfflinePass, saveOfflinePass } from './exhib
 
 const CATEGORY_HALO = {
   VIP: { label: 'VIP GUEST', bg: 'linear-gradient(135deg, #b45309 0%, #f59e0b 100%)', ring: '#fbbf24', badgeBg: '#fef3c7', badgeText: '#92400e' },
+  FARMER: { label: 'FARMER / AGRI', bg: 'linear-gradient(135deg, #15803d 0%, #22c55e 100%)', ring: '#4ade80', badgeBg: '#dcfce7', badgeText: '#166534' },
   TRADE_BUYER: { label: 'TRADE BUYER', bg: 'linear-gradient(135deg, #047857 0%, #10b981 100%)', ring: '#34d399', badgeBg: '#d1fae5', badgeText: '#065f46' },
   SPEAKER: { label: 'SPEAKER', bg: 'linear-gradient(135deg, #6d28d9 0%, #8b5cf6 100%)', ring: '#a78bfa', badgeBg: '#ede9fe', badgeText: '#5b21b6' },
   MEDIA: { label: 'MEDIA / PRESS', bg: 'linear-gradient(135deg, #be185d 0%, #ec4899 100%)', ring: '#f472b6', badgeBg: '#fce7f3', badgeText: '#9d174d' },
@@ -49,6 +50,7 @@ export function ExhibitionRegisterView({ slug = 'first-circle-2026', isWalkIn = 
   const [error, setError] = useState('');
   const [createdPassToken, setCreatedPassToken] = useState('');
   const [alreadyRegMsg, setAlreadyRegMsg] = useState('');
+  const [showOptionalWalkIn, setShowOptionalWalkIn] = useState(!isWalkIn);
 
   const [form, setForm] = useState({
     name: '',
@@ -163,26 +165,37 @@ export function ExhibitionRegisterView({ slug = 'first-circle-2026', isWalkIn = 
                   <label className="form-label">Mobile Number (10 digits) <span className="req">*</span></label>
                   <input required type="tel" inputMode="numeric" maxLength={10} className="form-control" placeholder="9876543210" value={form.mobile} onChange={e => setForm(p => ({ ...p, mobile: e.target.value.replace(/\D/g, '').slice(0, 10) }))} />
                 </div>
-                <div className="form-group">
-                  <label className="form-label">Email Address (Optional)</label>
-                  <input type="email" className="form-control" placeholder="name@company.com" value={form.email} onChange={e => setForm(p => ({ ...p, email: e.target.value }))} />
-                </div>
-                <div className="form-group">
-                  <label className="form-label">Visitor Category</label>
-                  <select className="form-control" value={form.category} onChange={e => setForm(p => ({ ...p, category: e.target.value }))}>
-                    {(event?.categories || ['GENERAL', 'TRADE_BUYER', 'DELEGATE', 'SPEAKER', 'MEDIA']).filter(c => c !== 'VIP').map(c => (
-                      <option key={c} value={c}>{c.replace('_', ' ')}</option>
-                    ))}
-                  </select>
-                </div>
-                <div className="form-group">
-                  <label className="form-label">Company / Organization</label>
-                  <input className="form-control" placeholder="Optional" value={form.company} onChange={e => setForm(p => ({ ...p, company: e.target.value }))} />
-                </div>
-                <div className="form-group">
-                  <label className="form-label">Designation / Role</label>
-                  <input className="form-control" placeholder="Optional" value={form.designation} onChange={e => setForm(p => ({ ...p, designation: e.target.value }))} />
-                </div>
+                {isWalkIn && !showOptionalWalkIn && (
+                  <div className="form-group full-width">
+                    <button type="button" className="btn-secondary" style={{ fontSize: '12px', padding: '6px 12px' }} onClick={() => setShowOptionalWalkIn(true)}>
+                      + Add Optional Details (Category / Company / Email)
+                    </button>
+                  </div>
+                )}
+                {showOptionalWalkIn && (
+                  <>
+                    <div className="form-group">
+                      <label className="form-label">Email Address (Optional)</label>
+                      <input type="email" className="form-control" placeholder="name@company.com" value={form.email} onChange={e => setForm(p => ({ ...p, email: e.target.value }))} />
+                    </div>
+                    <div className="form-group">
+                      <label className="form-label">Visitor Category</label>
+                      <select className="form-control" value={form.category} onChange={e => setForm(p => ({ ...p, category: e.target.value }))}>
+                        {(event?.categories || ['GENERAL', 'FARMER', 'TRADE_BUYER', 'DELEGATE', 'SPEAKER', 'MEDIA']).filter(c => c !== 'VIP').map(c => (
+                          <option key={c} value={c}>{c.replace('_', ' ')}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="form-group">
+                      <label className="form-label">Company / Organization</label>
+                      <input className="form-control" placeholder="Optional" value={form.company} onChange={e => setForm(p => ({ ...p, company: e.target.value }))} />
+                    </div>
+                    <div className="form-group">
+                      <label className="form-label">Designation / Role</label>
+                      <input className="form-control" placeholder="Optional" value={form.designation} onChange={e => setForm(p => ({ ...p, designation: e.target.value }))} />
+                    </div>
+                  </>
+                )}
               </div>
 
               {/* Granular, unbundled DPDP Consent Toggles (never pre-checked!) */}
@@ -472,7 +485,7 @@ export function DigitalSmartPassView({ passToken, justCheckedIn = false, onBackH
                     </div>
                   </div>
                   <p style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '8px' }}>
-                    No printing needed! Show QR or tell Gate Volunteer <strong>{v.expressCode}</strong>. Only share your 4-digit PIN with exhibitors you wish to connect with.
+                    Valid across all 3 event days ({data.event.startDate} to {data.event.endDate}). No printing needed — show QR or Express Code <strong>{v.expressCode}</strong> at gate.
                   </p>
 
                   <div style={{ display: 'flex', gap: '8px', marginTop: '14px', flexWrap: 'wrap' }}>
@@ -782,6 +795,86 @@ export function StallReverseConnectView({ stallToken, onBackHome }) {
               </button>
             </form>
           )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// 4. GROUP / DELEGATION SMART PASS VIEW (FOR PAs, MINISTERS, DIGNITARIES & BUSLOAD COORDINATORS)
+export function GroupSmartPassView({ groupToken, onBackHome }) {
+  const [data, setData] = useState(null);
+  const [err, setErr] = useState('');
+  const [copied, setCopied] = useState(false);
+
+  const load = () => {
+    exApi(`/public/group-pass/${encodeURIComponent(groupToken)}`)
+      .then(setData)
+      .catch(e => setErr(e.message));
+  };
+  useEffect(() => { load(); }, [groupToken]);
+
+  if (err) {
+    return (
+      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px' }}>
+        <div className="alert-box alert-error">{err}</div>
+      </div>
+    );
+  }
+  if (!data) return <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>Loading Group Pass...</div>;
+
+  const gp = data.groupPass;
+  const pct = Math.min(100, Math.round((gp.usedSlots / gp.maxSlots) * 100));
+
+  return (
+    <div style={{ minHeight: '100vh', background: 'var(--bg-app)', padding: '20px 14px', display: 'flex', justifyContent: 'center' }}>
+      <div style={{ width: '100%', maxWidth: '540px', background: 'var(--bg-card)', borderRadius: '20px', overflow: 'hidden', boxShadow: 'var(--shadow-xl)', border: '3px solid #fbbf24' }}>
+        <div style={{ background: 'linear-gradient(135deg, #b45309 0%, #f59e0b 100%)', color: '#fff', padding: '18px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div>
+            <span style={{ background: 'rgba(255,255,255,0.22)', padding: '3px 10px', borderRadius: '999px', fontSize: '11px', fontWeight: 800 }}>
+              GROUP / DELEGATION PASS &bull; {gp.category}
+            </span>
+            <h3 style={{ margin: '6px 0 2px', fontSize: '19px', fontWeight: 800 }}>{gp.groupName}</h3>
+            <div style={{ fontSize: '12px', opacity: 0.9 }}>{data.event.name} &bull; {data.event.venue}</div>
+          </div>
+          {onBackHome && <button type="button" onClick={onBackHome} style={{ background: 'rgba(255,255,255,0.2)', color: '#fff', border: 'none', borderRadius: '8px', padding: '6px 10px', cursor: 'pointer', fontSize: '12px' }}>Home</button>}
+        </div>
+
+        <div style={{ padding: '20px', textAlign: 'center' }}>
+          {gp.coordinatorName && (
+            <div style={{ fontSize: '13px', color: 'var(--text-muted)', marginBottom: '12px' }}>
+              PA / Coordinator: <strong>{gp.coordinatorName}</strong> {gp.coordinatorMobileMasked ? `(${gp.coordinatorMobileMasked})` : ''}
+            </div>
+          )}
+
+          <div style={{ display: 'inline-block', padding: '12px', background: '#fff', borderRadius: '16px', border: '2px solid var(--border-color)' }}>
+            <img src={data.qr} alt="Group Entry QR" style={{ width: '210px', height: '210px', display: 'block' }} />
+          </div>
+
+          <div style={{ marginTop: '14px', background: 'var(--bg-card-subtle)', padding: '14px', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px', fontWeight: 700, marginBottom: '6px' }}>
+              <span>Code: <code style={{ color: 'var(--primary)' }}>{gp.groupCode}</code></span>
+              <span>Slots Used: <strong>{gp.usedSlots} / {gp.maxSlots}</strong> ({gp.remainingSlots} left)</span>
+            </div>
+            <div style={{ height: '10px', background: '#e2e8f0', borderRadius: '999px', overflow: 'hidden' }}>
+              <div style={{ width: `${pct}%`, height: '100%', background: pct >= 90 ? '#ef4444' : '#f59e0b' }} />
+            </div>
+            <p style={{ margin: '8px 0 0', fontSize: '11px', color: 'var(--text-muted)' }}>
+              Each scan at the VIP / Delegation gate increments the slot counter by 1 (or delegation headcount) without rejecting repeat scans. Valid all 3 days.
+            </p>
+          </div>
+
+          <div style={{ display: 'flex', gap: '8px', marginTop: '14px' }}>
+            <button type="button" className="btn-secondary" style={{ flex: 1 }} onClick={load}>↻ Refresh Slots</button>
+            <button
+              type="button"
+              className="btn-primary"
+              style={{ flex: 1 }}
+              onClick={() => { navigator.clipboard?.writeText(window.location.href); setCopied(true); setTimeout(() => setCopied(false), 2000); }}
+            >
+              {copied ? '✅ Link Copied!' : '🔗 Copy Coordinator Link'}
+            </button>
+          </div>
         </div>
       </div>
     </div>

@@ -97,7 +97,9 @@ export function ExhibitionConsole({ onExitToCore }) {
   const [lookupResults, setLookupResults] = useState([]);
   const [offlineScans, setOfflineScans] = useState(() => getOfflineScans());
   const [walkInStandeeQr, setWalkInStandeeQr] = useState('');
-  const [showStandeeModal, setShowStandeeModal] = useState(false);
+  const [standeeModalMode, setStandeeModalMode] = useState(''); // '' | 'WALKIN' | 'HOARDING'
+  const [groupHeadcountInc, setGroupHeadcountInc] = useState(1);
+  const [lastScannedPayload, setLastScannedPayload] = useState('');
 
   // Assisted Registration State
   const [assistedForm, setAssistedForm] = useState({
@@ -106,8 +108,14 @@ export function ExhibitionConsole({ onExitToCore }) {
   });
   const [assistedMsg, setAssistedMsg] = useState('');
 
-  // VIP State
+  // VIP & Group Pass State
   const [vipGuests, setVipGuests] = useState([]);
+  const [groupPasses, setGroupPasses] = useState([]);
+  const [newGroupForm, setNewGroupForm] = useState({
+    group_name: '', coordinator_name: '', coordinator_mobile: '',
+    category: 'MINISTER_VIP_DELEGATION', max_slots: 40, notes: ''
+  });
+  const [groupMsg, setGroupMsg] = useState('');
 
   // Exhibitor State
   const [exProfile, setExProfile] = useState(null);
@@ -117,22 +125,33 @@ export function ExhibitionConsole({ onExitToCore }) {
   const [exScanMsg, setExScanMsg] = useState('');
   const [fullScreenStallQr, setFullScreenStallQr] = useState(false);
 
-  // Admin & Analytics State
+  // Admin & Analytics & Reconciliation State
   const [analytics, setAnalytics] = useState(null);
   const [visitorsList, setVisitorsList] = useState([]);
+  const [reconData, setReconData] = useState({ liveSnapshot: null, logs: [] });
+  const [reconForm, setReconForm] = useState({
+    window_date: new Date().toISOString().slice(0, 10),
+    window_label: 'Hourly Check',
+    dfmd_count: '',
+    cctv_ai_count: '',
+    wifi_device_count: '',
+    gap_notes: ''
+  });
   const [exUsers, setExUsers] = useState([]);
   const [grievances, setGrievances] = useState([]);
   const [auditLogs, setAuditLogs] = useState([]);
   const [adminMsg, setAdminMsg] = useState('');
+  const [bulkStallText, setBulkStallText] = useState('');
+  const [bulkStallResult, setBulkStallResult] = useState(null);
 
   // Create Event / User Forms
   const [newEventForm, setNewEventForm] = useState({
-    name: '', venue: '', start_date: new Date().toISOString().slice(0, 10),
+    name: '', venue: 'Crimson Lotus Building Conference Hall', start_date: new Date().toISOString().slice(0, 10),
     end_date: new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10),
-    reentry_policy: 'FLAG_DUPLICATE', retention_days: 30, dpo_email: 'dpo@spandanatech.in'
+    reentry_policy: 'ALLOW_MULTIPLE', retention_days: 30, dpo_email: 'dpo@spandanatech.in'
   });
   const [newUserForm, setNewUserForm] = useState({
-    username: '', password: '', name: '', role: 'EXHIBITOR', stall_number: '', company_name: ''
+    username: '', password: '', name: '', role: 'EXHIBITOR', stall_number: '', stall_type: 'MAIN_STALL', company_name: ''
   });
 
   const isAdmin = user && (user.isCoreAdmin || user.role === 'SUPER_ADMIN' || user.role === 'FIRST_CIRCLE_ADMIN');
@@ -193,8 +212,12 @@ export function ExhibitionConsole({ onExitToCore }) {
   const loadVipGuests = async () => {
     if (!activeEvent) return;
     try {
-      const rows = await exApi(`/vip/guests?eventId=${activeEvent.id}`);
+      const [rows, gps] = await Promise.all([
+        exApi(`/vip/guests?eventId=${activeEvent.id}`),
+        exApi(`/admin/group-passes/${activeEvent.id}`)
+      ]);
       setVipGuests(rows);
+      setGroupPasses(gps);
     } catch {}
   };
 
@@ -210,12 +233,14 @@ export function ExhibitionConsole({ onExitToCore }) {
   const loadAnalytics = async () => {
     if (!activeEvent) return;
     try {
-      const [an, vis] = await Promise.all([
+      const [an, vis, rec] = await Promise.all([
         exApi(`/admin/analytics/${activeEvent.id}`),
-        exApi(`/admin/visitors/${activeEvent.id}`)
+        exApi(`/admin/visitors/${activeEvent.id}`),
+        exApi(`/admin/reconciliation/${activeEvent.id}`)
       ]);
       setAnalytics(an);
       setVisitorsList(vis);
+      setReconData(rec);
     } catch {}
   };
 
@@ -235,8 +260,9 @@ export function ExhibitionConsole({ onExitToCore }) {
     } catch {}
   };
 
-  const handleGateScan = async (qrPayload) => {
+  const handleGateScan = async (qrPayload, allowCapacityOverride = false) => {
     if (!activeEvent) return;
+    setLastScannedPayload(qrPayload);
     const clientScanId = `SCAN-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     try {
       const res = await exApi('/gate/scan', {
@@ -246,12 +272,15 @@ export function ExhibitionConsole({ onExitToCore }) {
           qrPayload,
           counterName,
           scanType,
+          headcountIncrement: groupHeadcountInc,
+          allowCapacityOverride,
           sessionName: scanType === 'SESSION' ? (sessionName || activeEvent.sessions?.[0] || 'Main Session') : null,
           clientScanId
         })
       });
       setScanResult({ ok: true, ...res });
       loadGateFeed();
+      if (tab === 'vip') loadVipGuests();
     } catch (err) {
       if (!navigator.onLine || err.message.includes('Failed to fetch')) {
         const updated = queueOfflineScan({
@@ -259,6 +288,7 @@ export function ExhibitionConsole({ onExitToCore }) {
           qrPayload,
           counterName,
           scanType,
+          headcountIncrement: groupHeadcountInc,
           sessionName,
           clientScanId
         });
@@ -299,12 +329,14 @@ export function ExhibitionConsole({ onExitToCore }) {
     } catch {}
   };
 
-  const openWalkInStandeeQr = async () => {
+  const openStandeeQr = async (mode) => {
     if (!activeEvent) return;
-    const url = `${window.location.origin}/?exhibition=${encodeURIComponent(activeEvent.slug)}&walkin=1&counter=${encodeURIComponent(counterName)}`;
+    const url = mode === 'HOARDING'
+      ? `${window.location.origin}/?exhibition=${encodeURIComponent(activeEvent.slug)}`
+      : `${window.location.origin}/?exhibition=${encodeURIComponent(activeEvent.slug)}&walkin=1&counter=${encodeURIComponent(counterName)}`;
     const res = await exApi(`/public/qr?text=${encodeURIComponent(url)}`);
     setWalkInStandeeQr(res.qr);
-    setShowStandeeModal(true);
+    setStandeeModalMode(mode);
   };
 
   const submitAssisted = async (e) => {
@@ -482,12 +514,17 @@ export function ExhibitionConsole({ onExitToCore }) {
               <div className="card" style={{ padding: '18px', borderRadius: '16px', background: 'var(--bg-card)', border: '1px solid var(--border-color)' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', gap: '8px', flexWrap: 'wrap' }}>
                   <h3 style={{ margin: 0, fontSize: '16px' }}>⚡ Paperless Gate Entry Validator</h3>
-                  <button type="button" className="btn-secondary" style={{ fontSize: '12px' }} onClick={openWalkInStandeeQr}>
-                    📱 Show Walk-In Counter QR
-                  </button>
+                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                    <button type="button" className="btn-secondary" style={{ fontSize: '12px' }} onClick={() => openStandeeQr('WALKIN')}>
+                      📱 Walk-In Counter QR
+                    </button>
+                    <button type="button" className="btn-secondary" style={{ fontSize: '12px' }} onClick={() => openStandeeQr('HOARDING')}>
+                      🪧 Hoarding Self-Reg QR
+                    </button>
+                  </div>
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '12px' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '10px', marginBottom: '12px' }}>
                   <div>
                     <label className="form-label">Counter / Gate</label>
                     <select className="form-control" value={counterName} onChange={e => setCounterName(e.target.value)}>
@@ -506,6 +543,16 @@ export function ExhibitionConsole({ onExitToCore }) {
                       <option value="SESSION">Session Attendance</option>
                     </select>
                   </div>
+                  <div>
+                    <label className="form-label">Group Slot Increment</label>
+                    <select className="form-control" value={groupHeadcountInc} onChange={e => setGroupHeadcountInc(Number(e.target.value))}>
+                      <option value={1}>+1 (Individual / Single Slot)</option>
+                      <option value={5}>+5 (Small Delegation)</option>
+                      <option value={10}>+10 (Delegation Batch)</option>
+                      <option value={20}>+20 (Half Busload)</option>
+                      <option value={40}>+40 (Full Busload)</option>
+                    </select>
+                  </div>
                 </div>
 
                 {scanType === 'SESSION' && (
@@ -517,19 +564,22 @@ export function ExhibitionConsole({ onExitToCore }) {
                   </div>
                 )}
 
-                <QrScannerBox onScan={handleGateScan} />
+                <QrScannerBox
+                  placeholder="Scan QR or enter FC-XXXX / GRP-XXXX / 10-digit mobile"
+                  onScan={(code) => handleGateScan(code, false)}
+                />
 
                 {scanResult && (
                   <div style={{
                     marginTop: '14px', padding: '14px', borderRadius: '12px',
                     background: !scanResult.ok ? 'var(--danger-light)'
-                      : (scanResult.flagStatus === 'VIP_PRIORITY' ? '#fef3c7'
+                      : (scanResult.flagStatus === 'VIP_PRIORITY' || scanResult.isGroupPass ? '#fef3c7'
                         : (scanResult.flagStatus === 'DUPLICATE_FLAGGED' ? 'var(--warning-light)' : 'var(--success-light)')),
                     border: '1px solid var(--border-color)'
                   }}>
                     <div style={{ fontWeight: 800, fontSize: '15px' }}>
                       {scanResult.ok
-                        ? (scanResult.flagStatus === 'VIP_PRIORITY' ? '👑 ' : (scanResult.flagStatus === 'DUPLICATE_FLAGGED' ? '⚠️ ' : '✅ '))
+                        ? (scanResult.isGroupPass ? '🚌 ' : (scanResult.flagStatus === 'VIP_PRIORITY' ? '👑 ' : (scanResult.flagStatus === 'DUPLICATE_FLAGGED' ? '⚠️ ' : '✅ ')))
                         : '❌ '}
                       {scanResult.message}
                     </div>
@@ -540,6 +590,18 @@ export function ExhibitionConsole({ onExitToCore }) {
                         Mobile: <strong>{scanResult.visitorSummary.mobileMasked}</strong> &bull;
                         Entries: <strong>{scanResult.visitorSummary.entryCount}</strong>
                       </div>
+                    )}
+                    {scanResult.groupSummary && (
+                      <div style={{ fontSize: '12px', marginTop: '6px', color: '#92400e' }}>
+                        Group: <strong>{scanResult.groupSummary.groupCode}</strong> &bull;
+                        Slots Used: <strong>{scanResult.groupSummary.usedSlots} / {scanResult.groupSummary.maxSlots}</strong> &bull;
+                        Remaining: <strong>{Math.max(0, scanResult.groupSummary.maxSlots - scanResult.groupSummary.usedSlots)}</strong>
+                      </div>
+                    )}
+                    {!scanResult.ok && scanResult.data?.capacityReached && lastScannedPayload && (
+                      <button type="button" className="btn-secondary" style={{ marginTop: '8px', fontSize: '12px', borderColor: '#f59e0b' }} onClick={() => handleGateScan(lastScannedPayload, true)}>
+                        ⚠️ Supervisor Override: Admit Beyond Group Slot Cap
+                      </button>
                     )}
                   </div>
                 )}
@@ -647,46 +709,117 @@ export function ExhibitionConsole({ onExitToCore }) {
           </div>
         )}
 
-        {/* ================= VIP PROTOCOL DESK ================= */}
+        {/* ================= VIP & GROUP DELEGATION DESK ================= */}
         {tab === 'vip' && (
-          <div style={{ background: 'var(--bg-card)', borderRadius: '16px', padding: '20px', border: '1px solid var(--border-color)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
-              <div>
-                <h3 style={{ margin: 0 }}>👑 VIP &amp; Dignitary Protocol Roster</h3>
-                <p style={{ margin: '4px 0 0', fontSize: '12px', color: 'var(--text-muted)' }}>Priority paperless reception for VIPs &amp; Keynote Speakers</p>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+            {/* Group QR Creation & Slot-Counter Table (30-40 Capacity) */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '18px' }}>
+              <div style={{ background: 'var(--bg-card)', borderRadius: '16px', padding: '18px', border: '1px solid var(--border-color)' }}>
+                <h3 style={{ margin: '0 0 6px', fontSize: '16px' }}>🚌 Issue Group / Delegation QR (30–40 Slots)</h3>
+                <p style={{ margin: '0 0 12px', fontSize: '12px', color: 'var(--text-muted)' }}>
+                  For Ministers, Dignitaries, PAs, Busloads &amp; Community Delegations. Each scan increments the slot counter instead of rejecting repeat scans.
+                </p>
+                {groupMsg && <div className="alert-box alert-success" style={{ marginBottom: '10px', fontSize: '12px' }}>{groupMsg}</div>}
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    setGroupMsg('');
+                    const res = await exApi('/admin/group-passes', {
+                      method: 'POST',
+                      body: JSON.stringify({ ...newGroupForm, event_id: activeEvent?.id })
+                    });
+                    setGroupMsg(`Created Group QR ${res.groupCode} (${res.maxSlots} slots). Share link copied!`);
+                    navigator.clipboard?.writeText(res.groupUrl);
+                    setNewGroupForm({ group_name: '', coordinator_name: '', coordinator_mobile: '', category: 'MINISTER_VIP_DELEGATION', max_slots: 40, notes: '' });
+                    loadVipGuests();
+                  }}
+                  style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}
+                >
+                  <input required className="form-control" placeholder="Delegation / Group Name (e.g. Hon. Minister Escort)" value={newGroupForm.group_name} onChange={e => setNewGroupForm(p => ({ ...p, group_name: e.target.value }))} />
+                  <div className="form-grid">
+                    <input className="form-control" placeholder="PA / Coordinator Name" value={newGroupForm.coordinator_name} onChange={e => setNewGroupForm(p => ({ ...p, coordinator_name: e.target.value }))} />
+                    <input maxLength={10} className="form-control" placeholder="Coordinator Mobile" value={newGroupForm.coordinator_mobile} onChange={e => setNewGroupForm(p => ({ ...p, coordinator_mobile: e.target.value.replace(/\D/g, '').slice(0, 10) }))} />
+                    <select className="form-control" value={newGroupForm.category} onChange={e => setNewGroupForm(p => ({ ...p, category: e.target.value }))}>
+                      <option value="MINISTER_VIP_DELEGATION">MINISTER / VIP DELEGATION</option>
+                      <option value="OFFICIAL_DELEGATION">OFFICIAL DELEGATION</option>
+                      <option value="BUSLOAD">BUSLOAD / FARMER GROUP</option>
+                      <option value="COMMUNITY_DISTRICT">COMMUNITY / DISTRICT</option>
+                    </select>
+                    <input required type="number" min={2} max={500} className="form-control" title="Slot Capacity" value={newGroupForm.max_slots} onChange={e => setNewGroupForm(p => ({ ...p, max_slots: Number(e.target.value) }))} />
+                  </div>
+                  <button type="submit" className="btn-primary">🎟️ Generate &amp; Copy Group QR Link</button>
+                </form>
               </div>
-              <button type="button" className="btn-secondary" onClick={loadVipGuests}>↻ Refresh</button>
-            </div>
-            <div style={{ overflowX: 'auto' }}>
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Code</th>
-                    <th>VIP Name</th>
-                    <th>Company / Title</th>
-                    <th>Category</th>
-                    <th>Status</th>
-                    <th>Action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {vipGuests.map(g => (
-                    <tr key={g.id}>
-                      <td><code>{g.express_code}</code></td>
-                      <td><strong>{g.name}</strong><div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{g.mobile_masked}</div></td>
-                      <td>{g.company || '-'} {g.designation ? `(${g.designation})` : ''}</td>
-                      <td><span className="badge badge-pending">{g.category}</span></td>
-                      <td>{g.entry_status} ({g.entry_count}x)</td>
-                      <td>
-                        <button type="button" className="btn-primary" style={{ padding: '5px 12px', fontSize: '12px' }} onClick={() => handleGateScan(g.express_code)}>
-                          👑 Priority Check-In
-                        </button>
-                      </td>
-                    </tr>
+
+              <div style={{ background: 'var(--bg-card)', borderRadius: '16px', padding: '18px', border: '1px solid var(--border-color)' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                  <h3 style={{ margin: 0, fontSize: '16px' }}>Active Group QRs ({groupPasses.length})</h3>
+                  <button type="button" className="btn-secondary" style={{ fontSize: '12px' }} onClick={loadVipGuests}>↻ Refresh</button>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', maxHeight: '280px', overflowY: 'auto' }}>
+                  {groupPasses.map(gp => (
+                    <div key={gp.id} style={{ padding: '10px 12px', borderRadius: '10px', background: 'var(--bg-card-subtle)', border: '1px solid var(--border-color)', fontSize: '12px' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                        <div>
+                          <strong>{gp.group_name}</strong> (<code>{gp.group_code}</code>)
+                          <div style={{ color: 'var(--text-muted)', fontSize: '11px' }}>
+                            {gp.category} &bull; PA: {gp.coordinator_name || '-'} &bull; Slots: <strong>{gp.used_slots}/{gp.max_slots}</strong>
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', gap: '6px' }}>
+                          <button type="button" className="btn-secondary" style={{ padding: '4px 8px', fontSize: '11px' }} onClick={() => navigator.clipboard?.writeText(gp.groupUrl)}>
+                            🔗 PA Link
+                          </button>
+                          <button type="button" className="btn-primary" style={{ padding: '4px 10px', fontSize: '11px' }} onClick={() => handleGateScan(gp.group_code)}>
+                            +1 Admit
+                          </button>
+                        </div>
+                      </div>
+                    </div>
                   ))}
-                  {vipGuests.length === 0 && <tr><td colSpan={6} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>No VIPs registered yet.</td></tr>}
-                </tbody>
-              </table>
+                  {groupPasses.length === 0 && <p style={{ fontSize: '12px', color: 'var(--text-muted)' }}>No Group QRs issued yet.</p>}
+                </div>
+              </div>
+            </div>
+
+            <div style={{ background: 'var(--bg-card)', borderRadius: '16px', padding: '20px', border: '1px solid var(--border-color)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
+                <div>
+                  <h3 style={{ margin: 0 }}>👑 Individual VIP &amp; Dignitary Roster</h3>
+                  <p style={{ margin: '4px 0 0', fontSize: '12px', color: 'var(--text-muted)' }}>Priority paperless reception for VIPs &amp; Keynote Speakers</p>
+                </div>
+              </div>
+              <div style={{ overflowX: 'auto' }}>
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Code</th>
+                      <th>VIP Name</th>
+                      <th>Company / Title</th>
+                      <th>Category</th>
+                      <th>Status</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {vipGuests.map(g => (
+                      <tr key={g.id}>
+                        <td><code>{g.express_code}</code></td>
+                        <td><strong>{g.name}</strong><div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{g.mobile_masked}</div></td>
+                        <td>{g.company || '-'} {g.designation ? `(${g.designation})` : ''}</td>
+                        <td><span className="badge badge-pending">{g.category}</span></td>
+                        <td>{g.entry_status} ({g.entry_count}x)</td>
+                        <td>
+                          <button type="button" className="btn-primary" style={{ padding: '5px 12px', fontSize: '12px' }} onClick={() => handleGateScan(g.express_code)}>
+                            👑 Priority Check-In
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                    {vipGuests.length === 0 && <tr><td colSpan={6} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>No individual VIPs registered yet.</td></tr>}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         )}
@@ -810,19 +943,147 @@ export function ExhibitionConsole({ onExitToCore }) {
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '12px' }}>
               {[
                 { label: 'Total Registrations', val: analytics.summary.totalRegistrations, color: '#3b82f6' },
-                { label: 'Pre-Registered', val: analytics.summary.preRegistrations, color: '#6366f1' },
-                { label: 'Walk-In / Assisted', val: analytics.summary.walkinRegistrations + analytics.summary.assistedRegistrations, color: '#10b981' },
-                { label: 'Unique Entries', val: analytics.summary.uniqueEntries, color: '#059669' },
+                { label: 'Verified Footfall (Ind + Grp)', val: analytics.summary.totalVerifiedFootfall ?? analytics.summary.totalScans, color: '#059669' },
+                { label: 'Unique Individual Entries', val: analytics.summary.uniqueEntries, color: '#10b981' },
+                { label: 'Group QR Check-Ins', val: `${analytics.summary.totalGroupCheckins || 0} / ${analytics.summary.totalAllocatedSlots || 0}`, color: '#f59e0b' },
                 { label: 'Reg → Entry Conversion', val: `${analytics.summary.conversionRate}%`, color: '#8b5cf6' },
-                { label: 'VIP Entries / Total', val: `${analytics.summary.vipEntries} / ${analytics.summary.vipTotal}`, color: '#d97706' },
-                { label: 'Duplicate Flags', val: analytics.summary.duplicateFlags, color: '#ef4444' },
+                { label: 'Peak Hour (IST)', val: analytics.peakHour ? `${analytics.peakHour.hour_slot.slice(11)} (${analytics.peakHour.count})` : '-', color: '#ec4899' },
+                { label: 'Peak Minute (IST)', val: analytics.peakMinute ? `${analytics.peakMinute.minute_slot.slice(0, 5)} (${analytics.peakMinute.count})` : '-', color: '#6366f1' },
                 { label: 'DPDP Erasures / Open Grv', val: `${analytics.dpdpStats.erasedVisitors} / ${analytics.dpdpStats.openGrievances}`, color: '#0f172a' }
               ].map(k => (
                 <div key={k.label} style={{ background: 'var(--bg-card)', padding: '14px 16px', borderRadius: '14px', border: '1px solid var(--border-color)', borderTop: `4px solid ${k.color}` }}>
                   <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase' }}>{k.label}</div>
-                  <div style={{ fontSize: '24px', fontWeight: 900, marginTop: '4px' }}>{k.val}</div>
+                  <div style={{ fontSize: '20px', fontWeight: 900, marginTop: '4px' }}>{k.val}</div>
                 </div>
               ))}
+            </div>
+
+            {/* Minute-by-Minute Live Pulse & Hourly Peak Chart */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '18px' }}>
+              <div style={{ background: 'var(--bg-card)', padding: '18px', borderRadius: '16px', border: '1px solid var(--border-color)' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                  <h3 style={{ margin: 0, fontSize: '15px' }}>⏱️ Minute-by-Minute Live Footfall (IST)</h3>
+                  <button type="button" className="btn-secondary" style={{ fontSize: '11px', padding: '4px 8px' }} onClick={loadAnalytics}>↻ Refresh</button>
+                </div>
+                {(!analytics.minuteFootfall || analytics.minuteFootfall.length === 0) ? (
+                  <p style={{ fontSize: '12px', color: 'var(--text-muted)' }}>No entry scans recorded yet.</p>
+                ) : (
+                  <div style={{ display: 'flex', alignItems: 'flex-end', gap: '4px', height: '130px', paddingTop: '14px', overflowX: 'auto' }}>
+                    {(() => {
+                      const maxM = Math.max(1, ...analytics.minuteFootfall.map(m => m.count));
+                      return analytics.minuteFootfall.map(m => (
+                        <div key={m.minute_slot} title={`${m.minute_slot}: ${m.count} entries`} style={{ flex: '1 0 18px', display: 'flex', flexDirection: 'column', alignItems: 'center', height: '100%', justifyContent: 'flex-end' }}>
+                          <span style={{ fontSize: '9px', fontWeight: 700 }}>{m.count}</span>
+                          <div style={{ width: '100%', maxWidth: '22px', height: `${Math.max(8, (m.count / maxM) * 90)}px`, background: '#6366f1', borderRadius: '4px 4px 0 0' }} />
+                          <span style={{ fontSize: '9px', color: 'var(--text-muted)', marginTop: '3px', writingMode: 'vertical-rl' }}>{m.minute_slot.slice(0, 5)}</span>
+                        </div>
+                      ));
+                    })()}
+                  </div>
+                )}
+              </div>
+
+              <div style={{ background: 'var(--bg-card)', padding: '18px', borderRadius: '16px', border: '1px solid var(--border-color)' }}>
+                <h3 style={{ margin: '0 0 10px', fontSize: '15px' }}>📈 Hourly Footfall &amp; Peak-Hour View (IST)</h3>
+                {(!analytics.hourlyFootfall || analytics.hourlyFootfall.length === 0) ? (
+                  <p style={{ fontSize: '12px', color: 'var(--text-muted)' }}>No hourly data yet.</p>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '170px', overflowY: 'auto' }}>
+                    {(() => {
+                      const maxH = Math.max(1, ...analytics.hourlyFootfall.map(h => h.count));
+                      return analytics.hourlyFootfall.map(h => (
+                        <div key={h.hour_slot}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', marginBottom: '2px' }}>
+                            <span><code>{h.hour_slot}</code></span>
+                            <strong>{h.count} entries</strong>
+                          </div>
+                          <div style={{ height: '8px', background: 'var(--bg-card-subtle)', borderRadius: '999px', overflow: 'hidden' }}>
+                            <div style={{ width: `${(h.count / maxH) * 100}%`, height: '100%', background: analytics.peakHour?.hour_slot === h.hour_slot ? '#ec4899' : '#10b981' }} />
+                          </div>
+                        </div>
+                      ));
+                    })()}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* 3-Day Daily Footfall Breakdown */}
+            <div style={{ background: 'var(--bg-card)', padding: '18px', borderRadius: '16px', border: '1px solid var(--border-color)' }}>
+              <h3 style={{ margin: '0 0 10px', fontSize: '15px' }}>📅 Multi-Day Attendance Breakdown (3-Day Event Continuity)</h3>
+              <table className="data-table">
+                <thead><tr><th>Event Date (IST)</th><th>Unique QR Visitors</th><th>Group QR Headcount</th><th>Total Verified Entries (incl. Re-entries)</th></tr></thead>
+                <tbody>
+                  {(analytics.dailyFootfall || []).map(d => (
+                    <tr key={d.day}>
+                      <td><strong>{d.day}</strong></td>
+                      <td>{d.unique_visitors}</td>
+                      <td>{d.group_headcount || 0}</td>
+                      <td><strong>{d.total_entries}</strong></td>
+                    </tr>
+                  ))}
+                  {(!analytics.dailyFootfall || analytics.dailyFootfall.length === 0) && (
+                    <tr><td colSpan={4} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>No multi-day scans yet.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Multi-Source Footfall Reconciliation (QR vs DFMD vs CCTV/AI vs Wi-Fi) */}
+            <div style={{ background: 'var(--bg-card)', padding: '18px', borderRadius: '16px', border: '2px solid #0ea5e9' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '15px' }}>🧮 Multi-Source Footfall Reconciliation (QR vs DFMD vs CCTV/AI vs Wi-Fi)</h3>
+                  <p style={{ margin: '2px 0 0', fontSize: '11px', color: 'var(--text-muted)' }}>
+                    MOM Rule: Record each external indicator separately by time window. Never mix unverified estimates into verified QR unique visitor counts.
+                  </p>
+                </div>
+                <button type="button" className="btn-secondary" onClick={() => downloadAuthenticatedFile(`/admin/reconciliation/${activeEvent.id}/export`, `${activeEvent.slug}-reconciliation.csv`)}>
+                  ⬇️ Export Reconciliation CSV
+                </button>
+              </div>
+
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  await exApi('/admin/reconciliation', { method: 'POST', body: JSON.stringify({ ...reconForm, event_id: activeEvent.id }) });
+                  setReconForm(p => ({ ...p, dfmd_count: '', cctv_ai_count: '', wifi_device_count: '', gap_notes: '' }));
+                  loadAnalytics();
+                }}
+                style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '8px', marginBottom: '12px' }}
+              >
+                <input type="date" className="form-control" value={reconForm.window_date} onChange={e => setReconForm(p => ({ ...p, window_date: e.target.value }))} />
+                <input required className="form-control" placeholder="Window (e.g. 10:00-11:00)" value={reconForm.window_label} onChange={e => setReconForm(p => ({ ...p, window_label: e.target.value }))} />
+                <input type="number" min={0} className="form-control" placeholder="DFMD Count" value={reconForm.dfmd_count} onChange={e => setReconForm(p => ({ ...p, dfmd_count: e.target.value }))} />
+                <input type="number" min={0} className="form-control" placeholder="CCTV/AI Count" value={reconForm.cctv_ai_count} onChange={e => setReconForm(p => ({ ...p, cctv_ai_count: e.target.value }))} />
+                <input type="number" min={0} className="form-control" placeholder="Wi-Fi Devices" value={reconForm.wifi_device_count} onChange={e => setReconForm(p => ({ ...p, wifi_device_count: e.target.value }))} />
+                <input className="form-control" placeholder="Gap / Variance Note" value={reconForm.gap_notes} onChange={e => setReconForm(p => ({ ...p, gap_notes: e.target.value }))} />
+                <button type="submit" className="btn-primary">Log Snapshot</button>
+              </form>
+
+              <div style={{ overflowX: 'auto' }}>
+                <table className="data-table">
+                  <thead>
+                    <tr><th>Date / Window</th><th>QR Entries (Ind + Grp)</th><th>QR Unique</th><th>DFMD</th><th>CCTV / AI</th><th>Wi-Fi</th><th>Gap Notes</th></tr>
+                  </thead>
+                  <tbody>
+                    {(reconData.logs || []).map(l => (
+                      <tr key={l.id}>
+                        <td><strong>{l.window_date}</strong> &bull; {l.window_label}</td>
+                        <td>{l.qr_verified_entries + l.group_qr_headcount} <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>({l.qr_verified_entries}+{l.group_qr_headcount})</span></td>
+                        <td>{l.qr_unique_visitors}</td>
+                        <td>{l.dfmd_count ?? '-'}</td>
+                        <td>{l.cctv_ai_count ?? '-'}</td>
+                        <td>{l.wifi_device_count ?? '-'}</td>
+                        <td>{l.gap_notes || '-'}</td>
+                      </tr>
+                    ))}
+                    {(!reconData.logs || reconData.logs.length === 0) && (
+                      <tr><td colSpan={7} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>No reconciliation snapshots logged yet.</td></tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '18px' }}>
@@ -1011,16 +1272,63 @@ export function ExhibitionConsole({ onExitToCore }) {
                   {newUserForm.role === 'EXHIBITOR' && (
                     <div className="form-grid">
                       <input className="form-control" placeholder="Stall # (e.g. C-02)" value={newUserForm.stall_number} onChange={e => setNewUserForm(p => ({ ...p, stall_number: e.target.value }))} />
-                      <input className="form-control" placeholder="Company Name" value={newUserForm.company_name} onChange={e => setNewUserForm(p => ({ ...p, company_name: e.target.value }))} />
+                      <select className="form-control" value={newUserForm.stall_type} onChange={e => setNewUserForm(p => ({ ...p, stall_type: e.target.value }))}>
+                        <option value="MAIN_STALL">Main Exhibition Stall (144)</option>
+                        <option value="SANTHE">Outdoor Santhe Stall</option>
+                      </select>
+                      <input className="form-control full-width" placeholder="Company / Brand Name" value={newUserForm.company_name} onChange={e => setNewUserForm(p => ({ ...p, company_name: e.target.value }))} />
                     </div>
                   )}
                   <button type="submit" className="btn-primary">Create Exhibition User</button>
                 </form>
 
+                {/* Bulk Onboard 144+ Stalls & Santhe */}
+                <div style={{ marginTop: '14px', paddingTop: '12px', borderTop: '1px dashed var(--border-color)' }}>
+                  <div style={{ fontSize: '12px', fontWeight: 700, marginBottom: '4px' }}>⚡ Bulk Stall Import (144 Main + Santhe Stalls)</div>
+                  <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginBottom: '6px' }}>
+                    One line per stall: <code>username, Owner Name, Stall#, Company, MAIN_STALL|SANTHE</code>
+                  </div>
+                  <textarea
+                    rows={3}
+                    className="form-control"
+                    style={{ fontSize: '11px', fontFamily: 'var(--font-mono)' }}
+                    placeholder="stall.a02, Suresh Kumar, A-02, GreenTech Agro, MAIN_STALL&#10;santhe.01, Lakshmi Devi, S-01, Millet Crafts, SANTHE"
+                    value={bulkStallText}
+                    onChange={e => setBulkStallText(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ marginTop: '6px', fontSize: '12px' }}
+                    onClick={async () => {
+                      const stalls = bulkStallText.split(/\r?\n/).map(l => l.trim()).filter(Boolean).map(line => {
+                        const [username, name, stall_number, company_name, stall_type] = line.split(',').map(x => (x || '').trim());
+                        return { username, name, stall_number, company_name, stall_type };
+                      });
+                      const res = await exApi('/admin/stalls/bulk', { method: 'POST', body: JSON.stringify({ event_id: activeEvent?.id, stalls }) });
+                      setBulkStallResult(res);
+                      setBulkStallText('');
+                      loadAdminGovernance();
+                    }}
+                  >
+                    Import Stalls &amp; Generate Passwords
+                  </button>
+                  {bulkStallResult && (
+                    <div className="alert-box alert-success" style={{ marginTop: '8px', fontSize: '11px' }}>
+                      Imported <strong>{bulkStallResult.created}</strong> stalls (skipped {bulkStallResult.skipped?.length || 0}).
+                      {bulkStallResult.generated?.length > 0 && (
+                        <div style={{ marginTop: '4px', maxHeight: '80px', overflowY: 'auto' }}>
+                          {bulkStallResult.generated.map(g => <div key={g.username}><code>{g.username}</code> / <code>{g.password}</code> ({g.stall_number})</div>)}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
                 <div style={{ marginTop: '12px', maxHeight: '180px', overflowY: 'auto' }}>
                   {exUsers.map(u => (
                     <div key={u.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid var(--border-color)', fontSize: '12px' }}>
-                      <span><strong>{u.username}</strong> ({u.role}) {u.stall_number ? `• Stall ${u.stall_number}` : ''}</span>
+                      <span><strong>{u.username}</strong> ({u.role}) {u.stall_number ? `• ${u.stall_type || 'STALL'} ${u.stall_number}` : ''}</span>
                       <span className={`badge ${u.active ? 'badge-approved' : 'badge-rejected'}`}>{u.active ? 'Active' : 'Disabled'}</span>
                     </div>
                   ))}
@@ -1090,17 +1398,28 @@ export function ExhibitionConsole({ onExitToCore }) {
         )}
       </main>
 
-      {/* Walk-In Counter Standee QR Modal (Zero Paper Given to Visitors) */}
-      {showStandeeModal && (
-        <div className="modal-overlay" onClick={() => setShowStandeeModal(false)}>
-          <div className="pass-card" style={{ maxWidth: '420px', textAlign: 'center', padding: '24px' }} onClick={e => e.stopPropagation()}>
-            <h3 style={{ margin: '0 0 6px' }}>⚡ Counter Walk-In Standee QR</h3>
+      {/* Walk-In Counter OR Hoarding Approach Signage QR Modal */}
+      {standeeModalMode && (
+        <div className="modal-overlay" onClick={() => setStandeeModalMode('')}>
+          <div className="pass-card" style={{ maxWidth: '430px', textAlign: 'center', padding: '24px' }} onClick={e => e.stopPropagation()}>
+            <h3 style={{ margin: '0 0 6px' }}>
+              {standeeModalMode === 'HOARDING' ? '🪧 Venue Hoarding & Approach Pathway QR' : '⚡ Counter Walk-In Standee QR'}
+            </h3>
             <p style={{ fontSize: '12px', color: 'var(--text-muted)', margin: '0 0 14px' }}>
-              Keep this QR on a counter tablet or single reusable standee. Walk-in visitors scan it with their phone, consent under DPDP, and flash their green live screen to walk in — zero paper passes!
+              {standeeModalMode === 'HOARDING'
+                ? 'Print this QR on venue hoardings, entry circles, and approach banners so visitors self-register before reaching the gate!'
+                : 'Keep this QR on a counter tablet or reusable standee. Walk-in visitors enter only Name + Mobile, consent under DPDP, and flash their green screen!'}
             </p>
-            {walkInStandeeQr && <img src={walkInStandeeQr} alt="Walk-In Kiosk QR" style={{ width: '240px', height: '240px' }} />}
-            <div style={{ marginTop: '10px', fontWeight: 700 }}>{counterName}</div>
-            <button type="button" className="btn-primary" style={{ marginTop: '14px', width: '100%' }} onClick={() => setShowStandeeModal(false)}>Close</button>
+            {walkInStandeeQr && <img src={walkInStandeeQr} alt="Signage QR" style={{ width: '240px', height: '240px' }} />}
+            <div style={{ marginTop: '10px', fontWeight: 700 }}>{standeeModalMode === 'HOARDING' ? activeEvent?.name : counterName}</div>
+            <div style={{ display: 'flex', gap: '8px', marginTop: '14px' }}>
+              {walkInStandeeQr && (
+                <a className="btn-secondary" style={{ flex: 1, textDecoration: 'none' }} href={walkInStandeeQr} download={`${standeeModalMode.toLowerCase()}-qr.png`}>
+                  ⬇️ Download PNG
+                </a>
+              )}
+              <button type="button" className="btn-primary" style={{ flex: 1 }} onClick={() => setStandeeModalMode('')}>Close</button>
+            </div>
           </div>
         </div>
       )}

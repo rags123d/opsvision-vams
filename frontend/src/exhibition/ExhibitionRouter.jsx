@@ -2,6 +2,7 @@ import React from 'react';
 import {
   DigitalSmartPassView,
   ExhibitionRegisterView,
+  GroupSmartPassView,
   StallReverseConnectView
 } from './ExhibitionPublicViews.jsx';
 import { ExhibitionConsole } from './ExhibitionConsole.jsx';
@@ -12,6 +13,9 @@ export function getExhibitionRouteMatch() {
 
   const passToken = params.get('exhibitionPass');
   if (passToken) return { type: 'PASS', passToken };
+
+  const groupToken = params.get('groupPass');
+  if (groupToken) return { type: 'GROUP_PASS', groupToken };
 
   const stallToken = params.get('stallConnect');
   if (stallToken) return { type: 'STALL', stallToken };
@@ -39,6 +43,9 @@ export function ExhibitionRouteView({ route }) {
   const goHome = () => { window.location.href = '/'; };
   if (route.type === 'PASS') {
     return <DigitalSmartPassView passToken={route.passToken} onBackHome={() => { window.location.href = '/?exhibitionPortal=1'; }} />;
+  }
+  if (route.type === 'GROUP_PASS') {
+    return <GroupSmartPassView groupToken={route.groupToken} onBackHome={() => { window.location.href = '/?exhibitionPortal=1'; }} />;
   }
   if (route.type === 'STALL') {
     return <StallReverseConnectView stallToken={route.stallToken} onBackHome={goHome} />;
