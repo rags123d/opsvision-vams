@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { exApi, formatIstShort, loadOfflinePass, saveOfflinePass } from './exhibitionApi.js';
+import { BrandedQrCard, downloadBrandedQrPng } from './BrandedQrCard.jsx';
 
 const CATEGORY_HALO = {
   VIP: { label: 'VIP GUEST', bg: 'linear-gradient(135deg, #b45309 0%, #f59e0b 100%)', ring: '#fbbf24', badgeBg: '#fef3c7', badgeText: '#92400e' },
@@ -43,7 +44,7 @@ function DpdpNoticeBox({ notice }) {
 }
 
 // 1. PUBLIC PRE-REGISTRATION & ZERO-TYPING WALK-IN GATE KIOSK VIEW
-export function ExhibitionRegisterView({ slug = 'first-circle-2026', isWalkIn = false, counterName = 'Gate Express', onBackHome }) {
+export function ExhibitionRegisterView({ slug = 'first-circle-expo-2027', isWalkIn = false, counterName = 'Gate Express', onBackHome }) {
   const [event, setEvent] = useState(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -118,16 +119,16 @@ export function ExhibitionRegisterView({ slug = 'first-circle-2026', isWalkIn = 
   return (
     <div style={{ minHeight: '100vh', background: 'var(--bg-app)', padding: '20px 14px', display: 'flex', justifyContent: 'center', alignItems: 'flex-start' }}>
       <div style={{ width: '100%', maxWidth: '640px', background: 'var(--bg-card)', borderRadius: '20px', boxShadow: 'var(--shadow-xl)', overflow: 'hidden', border: '1px solid var(--border-color)' }}>
-        <div style={{ background: isWalkIn ? 'linear-gradient(135deg, #047857 0%, #059669 100%)' : 'linear-gradient(135deg, #1e3a8a 0%, #4f46e5 100%)', color: '#fff', padding: '22px 24px' }}>
+        <div style={{ background: isWalkIn ? 'linear-gradient(135deg, #047857 0%, #059669 100%)' : 'linear-gradient(135deg, #0f766e 0%, #1e3a8a 100%)', color: '#fff', padding: '20px 24px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-              <img src="/logo.png" alt="Swagatham" style={{ height: '38px', background: '#fff', borderRadius: '8px', padding: '4px 8px' }} />
-              <div>
-                <div style={{ fontSize: '11px', textTransform: 'uppercase', letterSpacing: '1px', opacity: 0.85 }}>
-                  {isWalkIn ? `⚡ Express Paperless Walk-In • ${counterName}` : '🎟️ Online Pre-Registration (Paperless Smart Pass)'}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flex: 1 }}>
+              <img src={event?.branding?.organizerLogo || '/exhibition/first-circle-logo.png'} alt={event?.organizer_name || 'First Circle'} style={{ height: '46px', background: '#fff', borderRadius: '10px', padding: '4px 10px', objectFit: 'contain' }} />
+              <div style={{ flex: 1, textAlign: 'center' }}>
+                <div style={{ fontSize: '11px', textTransform: 'uppercase', letterSpacing: '1px', color: '#fde68a', fontWeight: 700 }}>
+                  {isWalkIn ? `⚡ Express Paperless Walk-In • ${counterName}` : (event?.edition_label || '5th Edition • Paperless Smart Pass')}
                 </div>
-                <h2 style={{ margin: '2px 0 0', fontSize: '20px', fontWeight: 800 }}>
-                  {event ? event.name : 'Swagatham Exhibition Pass'}
+                <h2 style={{ margin: '2px 0 0', fontSize: '20px', fontWeight: 900 }}>
+                  {event ? event.name : 'First Circle Udyami Vokkaliga Expo 2027'}
                 </h2>
               </div>
             </div>
@@ -138,7 +139,7 @@ export function ExhibitionRegisterView({ slug = 'first-circle-2026', isWalkIn = 
             )}
           </div>
           {event && (
-            <div style={{ marginTop: '10px', fontSize: '12px', opacity: 0.9 }}>
+            <div style={{ marginTop: '10px', fontSize: '12px', opacity: 0.95, textAlign: 'center' }}>
               📍 {event.venue} &nbsp;|&nbsp; 📅 {event.start_date} to {event.end_date}
             </div>
           )}
@@ -229,6 +230,13 @@ export function ExhibitionRegisterView({ slug = 'first-circle-2026', isWalkIn = 
             </form>
           )}
         </div>
+
+        {/* Footer Logos: Swagatham + Powered by + Spandana */}
+        <div style={{ background: '#ffffff', borderTop: '1px solid var(--border-color)', padding: '12px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+          <img src={event?.branding?.swagathamLogo || '/logo.png'} alt="Swagatham" style={{ height: '44px', objectFit: 'contain' }} />
+          <span style={{ fontSize: '10px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.8px' }}>Powered by</span>
+          <img src={event?.branding?.spandanaLogo || '/exhibition/spandana-logo.png'} alt="Powered by" style={{ height: '48px', maxWidth: '190px', objectFit: 'contain' }} />
+        </div>
       </div>
     </div>
   );
@@ -296,48 +304,15 @@ export function DigitalSmartPassView({ passToken, justCheckedIn = false, onBackH
 
   const downloadPassPng = () => {
     if (!data?.qr || !data?.visitor) return;
-    const canvas = document.createElement('canvas');
-    canvas.width = 720;
-    canvas.height = 960;
-    const ctx = canvas.getContext('2d');
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(0, 0, 720, 960);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(36, 36, 648, 888);
-
-    ctx.fillStyle = data.visitor.isVip ? '#b45309' : '#1e3a8a';
-    ctx.fillRect(36, 36, 648, 150);
-
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 28px sans-serif';
-    ctx.fillText('SWAGATHAM DIGITAL SMART PASS', 68, 95);
-    ctx.font = '18px sans-serif';
-    ctx.fillText(data.event.name.slice(0, 48), 68, 134);
-
-    ctx.fillStyle = '#0f172a';
-    ctx.font = 'bold 34px sans-serif';
-    ctx.fillText(data.visitor.name, 68, 250);
-    ctx.font = '20px sans-serif';
-    ctx.fillStyle = '#475569';
-    ctx.fillText(`${data.visitor.category} ${data.visitor.company ? '• ' + data.visitor.company : ''}`, 68, 286);
-
-    ctx.fillStyle = '#1e3a8a';
-    ctx.font = 'bold 42px monospace';
-    ctx.fillText(data.visitor.expressCode, 68, 355);
-
-    const img = new Image();
-    img.onload = () => {
-      ctx.drawImage(img, 180, 400, 360, 360);
-      ctx.fillStyle = '#64748b';
-      ctx.font = '16px sans-serif';
-      ctx.fillText('Paperless Entry • Show at Gate or Share with Exhibitor via PIN', 110, 815);
-      ctx.fillText(`DPDP Notice ${data.event.dpdpNotice.noticeVersion}`, 240, 850);
-      const a = document.createElement('a');
-      a.href = canvas.toDataURL('image/png');
-      a.download = `Swagatham-Pass-${data.visitor.expressCode}.png`;
-      a.click();
-    };
-    img.src = data.qr;
+    downloadBrandedQrPng({
+      branding: data.event.branding || { eventName: data.event.name, venue: data.event.venue, startDate: data.event.startDate, endDate: data.event.endDate },
+      qrSrc: data.qr,
+      headline: data.visitor.name,
+      subline: `${data.visitor.category}${data.visitor.company ? ' • ' + data.visitor.company : ''}`,
+      codeText: `${data.visitor.expressCode}  |  PIN: ${data.visitor.sharePin}`,
+      footerNote: `Valid across all 3 days (${data.event.startDate} to ${data.event.endDate}) • DPDP ${data.event.dpdpNotice.noticeVersion}`,
+      filename: `Swagatham-Pass-${data.visitor.expressCode}.png`
+    });
   };
 
   const submitGrievance = async (e) => {
@@ -462,35 +437,33 @@ export function DigitalSmartPassView({ passToken, justCheckedIn = false, onBackH
                   </p>
                 </div>
               ) : (
-                <div style={{ textAlign: 'center' }}>
-                  <h2 style={{ margin: '0 0 4px', fontSize: '22px', fontWeight: 800 }}>{v.name}</h2>
-                  <p style={{ margin: '0 0 14px', color: 'var(--text-muted)', fontSize: '13px' }}>
-                    {v.designation ? `${v.designation} • ` : ''}{v.company || 'Independent Visitor'}
-                  </p>
-
-                  {data.qr && (
-                    <div style={{ display: 'inline-block', padding: '12px', background: '#fff', borderRadius: '16px', border: '2px solid var(--border-color)', boxShadow: 'var(--shadow-sm)' }}>
-                      <img src={data.qr} alt="Paperless Entry QR" style={{ width: '210px', height: '210px', display: 'block' }} />
+                <div>
+                  <BrandedQrCard
+                    branding={data.event.branding || { eventName: data.event.name, venue: data.event.venue, startDate: data.event.startDate, endDate: data.event.endDate }}
+                    qrSrc={data.qr}
+                    badgeText={halo.label}
+                    headline={v.name}
+                    subline={`${v.designation ? `${v.designation} • ` : ''}${v.company || 'Independent Visitor'}`}
+                    accentColor={halo.ring}
+                  >
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginTop: '8px' }}>
+                      <div style={{ background: '#f8fafc', padding: '10px', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
+                        <div style={{ fontSize: '11px', color: '#64748b', fontWeight: 600 }}>EXPRESS ENTRY CODE</div>
+                        <div style={{ fontSize: '22px', fontWeight: 900, fontFamily: 'var(--font-mono)', color: '#1e3a8a' }}>{v.expressCode}</div>
+                      </div>
+                      <div style={{ background: '#f8fafc', padding: '10px', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
+                        <div style={{ fontSize: '11px', color: '#64748b', fontWeight: 600 }}>STALL SHARE PIN (DPDP)</div>
+                        <div style={{ fontSize: '22px', fontWeight: 900, fontFamily: 'var(--font-mono)', color: '#059669' }}>{v.sharePin}</div>
+                      </div>
                     </div>
-                  )}
-
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginTop: '14px' }}>
-                    <div style={{ background: 'var(--bg-card-subtle)', padding: '10px', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
-                      <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 600 }}>EXPRESS ENTRY CODE</div>
-                      <div style={{ fontSize: '22px', fontWeight: 900, fontFamily: 'var(--font-mono)', color: 'var(--primary)' }}>{v.expressCode}</div>
-                    </div>
-                    <div style={{ background: 'var(--bg-card-subtle)', padding: '10px', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
-                      <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 600 }}>STALL SHARE PIN (DPDP)</div>
-                      <div style={{ fontSize: '22px', fontWeight: 900, fontFamily: 'var(--font-mono)', color: '#059669' }}>{v.sharePin}</div>
-                    </div>
-                  </div>
-                  <p style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '8px' }}>
-                    Valid across all 3 event days ({data.event.startDate} to {data.event.endDate}). No printing needed — show QR or Express Code <strong>{v.expressCode}</strong> at gate.
-                  </p>
+                    <p style={{ fontSize: '11px', color: '#64748b', marginTop: '8px', marginBottom: 0 }}>
+                      Valid across all 3 event days ({data.event.startDate} to {data.event.endDate}). No printing needed — show QR or Express Code <strong>{v.expressCode}</strong> at gate.
+                    </p>
+                  </BrandedQrCard>
 
                   <div style={{ display: 'flex', gap: '8px', marginTop: '14px', flexWrap: 'wrap' }}>
                     <button type="button" className="btn-primary" style={{ flex: 1 }} onClick={downloadPassPng}>
-                      ⬇️ Save Pass Image
+                      ⬇️ Save Branded Pass Image
                     </button>
                     <button
                       type="button"
@@ -828,53 +801,57 @@ export function GroupSmartPassView({ groupToken, onBackHome }) {
 
   return (
     <div style={{ minHeight: '100vh', background: 'var(--bg-app)', padding: '20px 14px', display: 'flex', justifyContent: 'center' }}>
-      <div style={{ width: '100%', maxWidth: '540px', background: 'var(--bg-card)', borderRadius: '20px', overflow: 'hidden', boxShadow: 'var(--shadow-xl)', border: '3px solid #fbbf24' }}>
-        <div style={{ background: 'linear-gradient(135deg, #b45309 0%, #f59e0b 100%)', color: '#fff', padding: '18px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <div>
-            <span style={{ background: 'rgba(255,255,255,0.22)', padding: '3px 10px', borderRadius: '999px', fontSize: '11px', fontWeight: 800 }}>
-              GROUP / DELEGATION PASS &bull; {gp.category}
-            </span>
-            <h3 style={{ margin: '6px 0 2px', fontSize: '19px', fontWeight: 800 }}>{gp.groupName}</h3>
-            <div style={{ fontSize: '12px', opacity: 0.9 }}>{data.event.name} &bull; {data.event.venue}</div>
-          </div>
-          {onBackHome && <button type="button" onClick={onBackHome} style={{ background: 'rgba(255,255,255,0.2)', color: '#fff', border: 'none', borderRadius: '8px', padding: '6px 10px', cursor: 'pointer', fontSize: '12px' }}>Home</button>}
-        </div>
-
-        <div style={{ padding: '20px', textAlign: 'center' }}>
-          {gp.coordinatorName && (
-            <div style={{ fontSize: '13px', color: 'var(--text-muted)', marginBottom: '12px' }}>
-              PA / Coordinator: <strong>{gp.coordinatorName}</strong> {gp.coordinatorMobileMasked ? `(${gp.coordinatorMobileMasked})` : ''}
-            </div>
-          )}
-
-          <div style={{ display: 'inline-block', padding: '12px', background: '#fff', borderRadius: '16px', border: '2px solid var(--border-color)' }}>
-            <img src={data.qr} alt="Group Entry QR" style={{ width: '210px', height: '210px', display: 'block' }} />
-          </div>
-
-          <div style={{ marginTop: '14px', background: 'var(--bg-card-subtle)', padding: '14px', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
+      <div style={{ width: '100%', maxWidth: '540px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+        <BrandedQrCard
+          branding={data.event.branding || { eventName: data.event.name, venue: data.event.venue, startDate: data.event.startDate, endDate: data.event.endDate }}
+          qrSrc={data.qr}
+          badgeText={`GROUP / DELEGATION PASS • ${gp.category}`}
+          headline={gp.groupName}
+          subline={gp.coordinatorName ? `PA / Coordinator: ${gp.coordinatorName} ${gp.coordinatorMobileMasked ? `(${gp.coordinatorMobileMasked})` : ''}` : ''}
+          codeText={gp.groupCode}
+          accentColor="#f59e0b"
+        >
+          <div style={{ background: '#f8fafc', padding: '12px', borderRadius: '12px', border: '1px solid #e2e8f0', textAlign: 'left' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px', fontWeight: 700, marginBottom: '6px' }}>
-              <span>Code: <code style={{ color: 'var(--primary)' }}>{gp.groupCode}</code></span>
-              <span>Slots Used: <strong>{gp.usedSlots} / {gp.maxSlots}</strong> ({gp.remainingSlots} left)</span>
+              <span>Slots Used: <strong>{gp.usedSlots} / {gp.maxSlots}</strong></span>
+              <span>Remaining: <strong>{gp.remainingSlots}</strong></span>
             </div>
             <div style={{ height: '10px', background: '#e2e8f0', borderRadius: '999px', overflow: 'hidden' }}>
               <div style={{ width: `${pct}%`, height: '100%', background: pct >= 90 ? '#ef4444' : '#f59e0b' }} />
             </div>
-            <p style={{ margin: '8px 0 0', fontSize: '11px', color: 'var(--text-muted)' }}>
-              Each scan at the VIP / Delegation gate increments the slot counter by 1 (or delegation headcount) without rejecting repeat scans. Valid all 3 days.
+            <p style={{ margin: '8px 0 0', fontSize: '11px', color: '#64748b' }}>
+              Each scan at the VIP / Delegation gate increments the slot counter instead of rejecting repeat scans. Valid all 3 days.
             </p>
           </div>
+        </BrandedQrCard>
 
-          <div style={{ display: 'flex', gap: '8px', marginTop: '14px' }}>
-            <button type="button" className="btn-secondary" style={{ flex: 1 }} onClick={load}>↻ Refresh Slots</button>
-            <button
-              type="button"
-              className="btn-primary"
-              style={{ flex: 1 }}
-              onClick={() => { navigator.clipboard?.writeText(window.location.href); setCopied(true); setTimeout(() => setCopied(false), 2000); }}
-            >
-              {copied ? '✅ Link Copied!' : '🔗 Copy Coordinator Link'}
-            </button>
-          </div>
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          <button type="button" className="btn-secondary" style={{ flex: 1 }} onClick={load}>↻ Refresh Slots</button>
+          <button
+            type="button"
+            className="btn-secondary"
+            style={{ flex: 1 }}
+            onClick={() => downloadBrandedQrPng({
+              branding: data.event.branding || { eventName: data.event.name, venue: data.event.venue, startDate: data.event.startDate, endDate: data.event.endDate },
+              qrSrc: data.qr,
+              headline: gp.groupName,
+              subline: `Group Capacity: ${gp.maxSlots} Slots • ${gp.category}`,
+              codeText: gp.groupCode,
+              footerNote: `PA: ${gp.coordinatorName || 'Delegation Coordinator'} • Valid all 3 days`,
+              filename: `Group-Pass-${gp.groupCode}.png`
+            })}
+          >
+            ⬇️ Download PNG
+          </button>
+          <button
+            type="button"
+            className="btn-primary"
+            style={{ flex: 1 }}
+            onClick={() => { navigator.clipboard?.writeText(window.location.href); setCopied(true); setTimeout(() => setCopied(false), 2000); }}
+          >
+            {copied ? '✅ Link Copied!' : '🔗 Copy PA Link'}
+          </button>
+          {onBackHome && <button type="button" className="btn-secondary" onClick={onBackHome}>Home</button>}
         </div>
       </div>
     </div>

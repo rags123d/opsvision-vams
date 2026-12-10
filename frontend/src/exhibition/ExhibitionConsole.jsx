@@ -11,11 +11,12 @@ import {
   saveExSession
 } from './exhibitionApi.js';
 import { QrScannerBox } from './QrScanner.jsx';
+import { BrandedQrCard, downloadBrandedQrPng } from './BrandedQrCard.jsx';
 
-function ExhibitionLogin({ onLogin, onBackToCore }) {
+function ExhibitionLogin({ onLogin, onBackToCore, initialErr = '' }) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [err, setErr] = useState('');
+  const [err, setErr] = useState(initialErr);
   const [loading, setLoading] = useState(false);
 
   const submit = async (e) => {
@@ -66,7 +67,7 @@ function ExhibitionLogin({ onLogin, onBackToCore }) {
         </form>
 
         <div style={{ marginTop: '14px', paddingTop: '12px', borderTop: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px' }}>
-          <a href="/?exhibition=first-circle-2026" style={{ color: 'var(--primary)', fontWeight: 600, textDecoration: 'none' }}>
+          <a href="/?exhibition=first-circle-expo-2027" style={{ color: 'var(--primary)', fontWeight: 600, textDecoration: 'none' }}>
             🎟️ Public Visitor Registration →
           </a>
           {onBackToCore && (
@@ -86,6 +87,8 @@ export function ExhibitionConsole({ onExitToCore }) {
   const [selectedEventId, setSelectedEventId] = useState(null);
   const [statusInfo, setStatusInfo] = useState(null);
   const [tab, setTab] = useState('');
+  const [sessionExpiredMsg, setSessionExpiredMsg] = useState('');
+  const [analyticsError, setAnalyticsError] = useState('');
 
   // Gate Scanner State
   const [counterName, setCounterName] = useState('Main Gate - Counter 1');
@@ -144,20 +147,47 @@ export function ExhibitionConsole({ onExitToCore }) {
   const [bulkStallText, setBulkStallText] = useState('');
   const [bulkStallResult, setBulkStallResult] = useState(null);
 
+  // Super Admin Master Data Form
+  const [masterForm, setMasterForm] = useState({
+    name: '',
+    edition_label: '',
+    venue: '',
+    start_date: '',
+    end_date: '',
+    organizer_name: '',
+    processor_name: '',
+    organizer_logo: '',
+    swagatham_logo: '',
+    spandana_logo: '',
+    banner_image: '',
+    public_base_url: ''
+  });
+  const [masterMsg, setMasterMsg] = useState('');
+
   // Create Event / User Forms
   const [newEventForm, setNewEventForm] = useState({
-    name: '', venue: 'Crimson Lotus Building Conference Hall', start_date: new Date().toISOString().slice(0, 10),
-    end_date: new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10),
+    name: '', venue: 'Gate No. 4, Gayatri Grand & Gayatri Vriksha, Palace Grounds, Bengaluru', start_date: '2027-01-08',
+    end_date: '2027-01-10',
     reentry_policy: 'ALLOW_MULTIPLE', retention_days: 30, dpo_email: 'dpo@spandanatech.in'
   });
   const [newUserForm, setNewUserForm] = useState({
     username: '', password: '', name: '', role: 'EXHIBITOR', stall_number: '', stall_type: 'MAIN_STALL', company_name: ''
   });
 
+  const isSuperAdmin = user && user.role === 'SUPER_ADMIN';
   const isAdmin = user && (user.isCoreAdmin || user.role === 'SUPER_ADMIN' || user.role === 'FIRST_CIRCLE_ADMIN');
   const isGateStaff = user && (isAdmin || user.role === 'REG_VOLUNTEER' || user.role === 'VIP_HANDLER');
   const isVipStaff = user && (isAdmin || user.role === 'VIP_HANDLER');
   const isExhibitor = user && user.role === 'EXHIBITOR';
+
+  useEffect(() => {
+    const onExpired = (e) => {
+      setSessionExpiredMsg(e?.detail || 'Session expired. Please sign in again.');
+      setUser(null);
+    };
+    window.addEventListener('swagatham-ex-auth-expired', onExpired);
+    return () => window.removeEventListener('swagatham-ex-auth-expired', onExpired);
+  }, []);
 
   useEffect(() => {
     if (!user) return;
@@ -191,6 +221,24 @@ export function ExhibitionConsole({ onExitToCore }) {
   };
 
   const activeEvent = events.find(e => e.id === selectedEventId) || events[0] || null;
+
+  useEffect(() => {
+    if (!activeEvent) return;
+    setMasterForm({
+      name: activeEvent.name || '',
+      edition_label: activeEvent.edition_label || '',
+      venue: activeEvent.venue || '',
+      start_date: activeEvent.start_date || '',
+      end_date: activeEvent.end_date || '',
+      organizer_name: activeEvent.organizer_name || 'First Circle',
+      processor_name: activeEvent.processor_name || 'Spandana Innovative Technologies',
+      organizer_logo: activeEvent.organizer_logo || '/exhibition/first-circle-logo.png',
+      swagatham_logo: activeEvent.swagatham_logo || '/logo.png',
+      spandana_logo: activeEvent.spandana_logo || '/exhibition/spandana-logo.png',
+      banner_image: activeEvent.banner_image || '/exhibition/first-circle-expo-2027-banner.jpg',
+      public_base_url: activeEvent.public_base_url || ''
+    });
+  }, [activeEvent?.id, events.length]);
 
   useEffect(() => {
     if (!user || !activeEvent) return;
@@ -232,6 +280,7 @@ export function ExhibitionConsole({ onExitToCore }) {
 
   const loadAnalytics = async () => {
     if (!activeEvent) return;
+    setAnalyticsError('');
     try {
       const [an, vis, rec] = await Promise.all([
         exApi(`/admin/analytics/${activeEvent.id}`),
@@ -241,7 +290,9 @@ export function ExhibitionConsole({ onExitToCore }) {
       setAnalytics(an);
       setVisitorsList(vis);
       setReconData(rec);
-    } catch {}
+    } catch (err) {
+      setAnalyticsError(err.message || 'Failed to load analytics');
+    }
   };
 
   const loadAdminGovernance = async () => {
@@ -414,7 +465,7 @@ export function ExhibitionConsole({ onExitToCore }) {
   };
 
   if (!user) {
-    return <ExhibitionLogin onLogin={setUser} onBackToCore={onExitToCore} />;
+    return <ExhibitionLogin onLogin={(u) => { setSessionExpiredMsg(''); setUser(u); }} onBackToCore={onExitToCore} initialErr={sessionExpiredMsg} />;
   }
 
   const navTabs = [
@@ -422,6 +473,7 @@ export function ExhibitionConsole({ onExitToCore }) {
     isVipStaff && { id: 'vip', label: '👑 VIP Protocol Desk' },
     isExhibitor && { id: 'exhibitor', label: '🤝 Stall Lead Hub' },
     isAdmin && { id: 'analytics', label: '📊 Event Analytics' },
+    isAdmin && { id: 'master', label: isSuperAdmin ? '⚙️ Master Data (Super Admin)' : '⚙️ Event Master Data' },
     isAdmin && { id: 'dpdp', label: '🛡️ Events, DPDP & Detach' }
   ].filter(Boolean);
 
@@ -832,16 +884,34 @@ export function ExhibitionConsole({ onExitToCore }) {
               <div style={{ background: 'var(--bg-card)', borderRadius: '16px', padding: '18px', border: '1px solid var(--border-color)', textAlign: 'center' }}>
                 <h3 style={{ margin: '0 0 6px', fontSize: '16px' }}>📱 Reverse Connect Stall QR</h3>
                 <p style={{ margin: '0 0 12px', fontSize: '12px', color: 'var(--text-muted)' }}>
-                  Display this on your booth tablet/screen. Visitors scan it to share their selected contact fields with explicit DPDP consent — zero paper business cards!
+                  Display this on your booth tablet/screen. Visitors scan it to share selected contact fields with explicit DPDP consent.
                 </p>
                 {exProfile?.stallQr && (
-                  <img src={exProfile.stallQr} alt="Stall QR" style={{ width: '190px', height: '190px', borderRadius: '12px', border: '1px solid var(--border-color)' }} />
+                  <BrandedQrCard
+                    branding={exProfile.branding || { eventName: exProfile.event_name }}
+                    qrSrc={exProfile.stallQr}
+                    badgeText="EXHIBITOR STALL CONNECT"
+                    headline={exProfile.company_name}
+                    subline={`Stall ${exProfile.stall_number || '-'} • Rep: ${exProfile.name}`}
+                    accentColor="#4f46e5"
+                  />
                 )}
-                <div style={{ marginTop: '8px', fontSize: '13px', fontWeight: 700 }}>
-                  {exProfile?.company_name} &bull; Stall {exProfile?.stall_number || '-'}
-                </div>
-                <div style={{ display: 'flex', gap: '8px', justifyContent: 'center', marginTop: '10px' }}>
+                <div style={{ display: 'flex', gap: '8px', justifyContent: 'center', marginTop: '12px', flexWrap: 'wrap' }}>
                   <button type="button" className="btn-primary" onClick={() => setFullScreenStallQr(true)}>🖥️ Booth Full-Screen QR</button>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => downloadBrandedQrPng({
+                      branding: exProfile?.branding || { eventName: exProfile?.event_name },
+                      qrSrc: exProfile?.stallQr,
+                      headline: exProfile?.company_name,
+                      subline: `Stall ${exProfile?.stall_number || '-'} • Scan to Share Contact with DPDP Consent`,
+                      codeText: `STALL ${exProfile?.stall_number || ''}`,
+                      filename: `Stall-${exProfile?.stall_number || 'QR'}.png`
+                    })}
+                  >
+                    ⬇️ Download Stall PNG
+                  </button>
                   {exProfile?.stallUrl && (
                     <button type="button" className="btn-secondary" onClick={() => navigator.clipboard?.writeText(exProfile.stallUrl)}>🔗 Copy Link</button>
                   )}
@@ -938,6 +1008,15 @@ export function ExhibitionConsole({ onExitToCore }) {
         )}
 
         {/* ================= EVENT ANALYTICS & REPORTING ================= */}
+        {tab === 'analytics' && !analytics && (
+          <div style={{ background: 'var(--bg-card)', padding: '24px', borderRadius: '16px', border: '1px solid var(--border-color)', textAlign: 'center' }}>
+            {analyticsError ? (
+              <div className="alert-box alert-error">{analyticsError}</div>
+            ) : (
+              <div style={{ color: 'var(--text-muted)', fontSize: '14px' }}>Loading live event analytics...</div>
+            )}
+          </div>
+        )}
         {tab === 'analytics' && analytics && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '12px' }}>
@@ -1151,6 +1230,140 @@ export function ExhibitionConsole({ onExitToCore }) {
                   </tbody>
                 </table>
               </div>
+            </div>
+          </div>
+        )}
+
+        {/* ================= SUPER ADMIN EXHIBITION MASTER DATA ================= */}
+        {tab === 'master' && activeEvent && (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '18px' }}>
+            <div style={{ background: 'var(--bg-card)', padding: '20px', borderRadius: '16px', border: '1px solid var(--border-color)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                <h3 style={{ margin: 0, fontSize: '16px' }}>⚙️ Exhibition Master Data</h3>
+                <span className={`badge ${isSuperAdmin ? 'badge-approved' : 'badge-pending'}`}>
+                  {isSuperAdmin ? 'SUPER ADMIN EDITABLE' : 'LOCKED (SUPER ADMIN ONLY)'}
+                </span>
+              </div>
+              <p style={{ margin: '0 0 12px', fontSize: '12px', color: 'var(--text-muted)' }}>
+                Venue, exhibition name, event dates, public URLs, and organizer/partner logos configured here flow automatically into all generated passes, hoarding QRs, and stall QRs.
+              </p>
+              {masterMsg && <div className={`alert-box ${masterMsg.startsWith('Error') ? 'alert-error' : 'alert-success'}`} style={{ marginBottom: '10px', fontSize: '12px' }}>{masterMsg}</div>}
+
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setMasterMsg('');
+                  try {
+                    const res = await exApi(`/admin/master-data/${activeEvent.id}`, {
+                      method: 'PUT',
+                      body: JSON.stringify(masterForm)
+                    });
+                    setMasterMsg(res.message);
+                    loadInitialData();
+                  } catch (err) {
+                    setMasterMsg('Error: ' + err.message);
+                  }
+                }}
+                style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}
+              >
+                <div className="form-group">
+                  <label className="form-label">Exhibition Name (Top Centre on All QRs) *</label>
+                  <input disabled={!isSuperAdmin} required className="form-control" value={masterForm.name} onChange={e => setMasterForm(p => ({ ...p, name: e.target.value }))} />
+                </div>
+                <div className="form-grid">
+                  <div className="form-group">
+                    <label className="form-label">Edition / Subtitle</label>
+                    <input disabled={!isSuperAdmin} className="form-control" value={masterForm.edition_label} onChange={e => setMasterForm(p => ({ ...p, edition_label: e.target.value }))} />
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label">Organizer Name</label>
+                    <input disabled={!isSuperAdmin} className="form-control" value={masterForm.organizer_name} onChange={e => setMasterForm(p => ({ ...p, organizer_name: e.target.value }))} />
+                  </div>
+                </div>
+                <div className="form-group">
+                  <label className="form-label">Venue *</label>
+                  <input disabled={!isSuperAdmin} required className="form-control" value={masterForm.venue} onChange={e => setMasterForm(p => ({ ...p, venue: e.target.value }))} />
+                </div>
+                <div className="form-grid">
+                  <div className="form-group">
+                    <label className="form-label">Start Date</label>
+                    <input disabled={!isSuperAdmin} type="date" className="form-control" value={masterForm.start_date} onChange={e => setMasterForm(p => ({ ...p, start_date: e.target.value }))} />
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label">End Date</label>
+                    <input disabled={!isSuperAdmin} type="date" className="form-control" value={masterForm.end_date} onChange={e => setMasterForm(p => ({ ...p, end_date: e.target.value }))} />
+                  </div>
+                </div>
+                <div className="form-group">
+                  <label className="form-label">Public Base URL (Optional override for QR Links)</label>
+                  <input disabled={!isSuperAdmin} className="form-control" placeholder="e.g. https://expo.firstcircle.in (blank = current host)" value={masterForm.public_base_url} onChange={e => setMasterForm(p => ({ ...p, public_base_url: e.target.value }))} />
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label">Organizer Logo URL or Upload Image (First Circle)</label>
+                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                    <input disabled={!isSuperAdmin} className="form-control" value={masterForm.organizer_logo} onChange={e => setMasterForm(p => ({ ...p, organizer_logo: e.target.value }))} />
+                    {isSuperAdmin && (
+                      <input
+                        type="file"
+                        accept="image/*"
+                        style={{ maxWidth: '180px', fontSize: '11px' }}
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (!f) return;
+                          const reader = new FileReader();
+                          reader.onload = () => setMasterForm(p => ({ ...p, organizer_logo: String(reader.result) }));
+                          reader.readAsDataURL(f);
+                        }}
+                      />
+                    )}
+                  </div>
+                </div>
+
+                <div className="form-grid">
+                  <div className="form-group">
+                    <label className="form-label">Swagatham Logo Path</label>
+                    <input disabled={!isSuperAdmin} className="form-control" value={masterForm.swagatham_logo} onChange={e => setMasterForm(p => ({ ...p, swagatham_logo: e.target.value }))} />
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label">Spandana Logo Path</label>
+                    <input disabled={!isSuperAdmin} className="form-control" value={masterForm.spandana_logo} onChange={e => setMasterForm(p => ({ ...p, spandana_logo: e.target.value }))} />
+                  </div>
+                </div>
+
+                {isSuperAdmin && (
+                  <button type="submit" className="btn-primary">💾 Save Exhibition Master Data</button>
+                )}
+              </form>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              <div style={{ background: 'var(--bg-card)', padding: '18px', borderRadius: '16px', border: '1px solid var(--border-color)' }}>
+                <h3 style={{ margin: '0 0 10px', fontSize: '15px' }}>👁️ Live Branded QR Card Preview</h3>
+                <BrandedQrCard
+                  branding={{
+                    eventName: masterForm.name,
+                    editionLabel: masterForm.edition_label,
+                    venue: masterForm.venue,
+                    startDate: masterForm.start_date,
+                    endDate: masterForm.end_date,
+                    organizerName: masterForm.organizer_name,
+                    organizerLogo: masterForm.organizer_logo,
+                    swagathamLogo: masterForm.swagatham_logo,
+                    spandanaLogo: masterForm.spandana_logo
+                  }}
+                  badgeText="LIVE BRANDING PREVIEW"
+                  headline="Sample Visitor / Hoarding QR"
+                  subline="Top-Centre Event • Prominent First Circle • Bottom Swagatham & Spandana"
+                  codeText="FC-2027"
+                />
+              </div>
+              {masterForm.banner_image && (
+                <div style={{ background: 'var(--bg-card)', padding: '14px', borderRadius: '16px', border: '1px solid var(--border-color)', textAlign: 'center' }}>
+                  <div style={{ fontSize: '12px', fontWeight: 700, marginBottom: '8px' }}>Reference Event Banner</div>
+                  <img src={masterForm.banner_image} alt="Expo Banner" style={{ maxWidth: '100%', maxHeight: '260px', borderRadius: '10px', objectFit: 'contain' }} />
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -1398,25 +1611,36 @@ export function ExhibitionConsole({ onExitToCore }) {
         )}
       </main>
 
-      {/* Walk-In Counter OR Hoarding Approach Signage QR Modal */}
+      {/* Walk-In Counter OR Hoarding Approach Signage QR Modal (Branded) */}
       {standeeModalMode && (
         <div className="modal-overlay" onClick={() => setStandeeModalMode('')}>
-          <div className="pass-card" style={{ maxWidth: '430px', textAlign: 'center', padding: '24px' }} onClick={e => e.stopPropagation()}>
-            <h3 style={{ margin: '0 0 6px' }}>
-              {standeeModalMode === 'HOARDING' ? '🪧 Venue Hoarding & Approach Pathway QR' : '⚡ Counter Walk-In Standee QR'}
-            </h3>
-            <p style={{ fontSize: '12px', color: 'var(--text-muted)', margin: '0 0 14px' }}>
-              {standeeModalMode === 'HOARDING'
-                ? 'Print this QR on venue hoardings, entry circles, and approach banners so visitors self-register before reaching the gate!'
-                : 'Keep this QR on a counter tablet or reusable standee. Walk-in visitors enter only Name + Mobile, consent under DPDP, and flash their green screen!'}
-            </p>
-            {walkInStandeeQr && <img src={walkInStandeeQr} alt="Signage QR" style={{ width: '240px', height: '240px' }} />}
-            <div style={{ marginTop: '10px', fontWeight: 700 }}>{standeeModalMode === 'HOARDING' ? activeEvent?.name : counterName}</div>
+          <div className="pass-card" style={{ maxWidth: '470px', padding: '18px' }} onClick={e => e.stopPropagation()}>
+            <BrandedQrCard
+              branding={activeEvent?.branding || { eventName: activeEvent?.name, venue: activeEvent?.venue, startDate: activeEvent?.start_date, endDate: activeEvent?.end_date }}
+              qrSrc={walkInStandeeQr}
+              badgeText={standeeModalMode === 'HOARDING' ? 'SCAN TO PRE-REGISTER' : `WALK-IN EXPRESS • ${counterName}`}
+              headline={standeeModalMode === 'HOARDING' ? 'Venue Hoarding & Approach QR' : 'Instant Walk-In Gate QR'}
+              subline={standeeModalMode === 'HOARDING'
+                ? 'Scan before reaching the gate for 5-sec paperless pass'
+                : 'Enter Name + Mobile only, consent & flash green pass'}
+            />
             <div style={{ display: 'flex', gap: '8px', marginTop: '14px' }}>
               {walkInStandeeQr && (
-                <a className="btn-secondary" style={{ flex: 1, textDecoration: 'none' }} href={walkInStandeeQr} download={`${standeeModalMode.toLowerCase()}-qr.png`}>
-                  ⬇️ Download PNG
-                </a>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ flex: 1 }}
+                  onClick={() => downloadBrandedQrPng({
+                    branding: activeEvent?.branding || { eventName: activeEvent?.name, venue: activeEvent?.venue, startDate: activeEvent?.start_date, endDate: activeEvent?.end_date },
+                    qrSrc: walkInStandeeQr,
+                    headline: standeeModalMode === 'HOARDING' ? 'Scan to Register Online' : `Walk-In Express (${counterName})`,
+                    subline: 'Paperless Entry • Valid All 3 Days (8, 9 & 10 Jan 2027)',
+                    footerNote: 'No Physical Badges Needed • DPDP Compliant',
+                    filename: `${standeeModalMode.toLowerCase()}-branded-qr.png`
+                  })}
+                >
+                  ⬇️ Download Branded PNG
+                </button>
               )}
               <button type="button" className="btn-primary" style={{ flex: 1 }} onClick={() => setStandeeModalMode('')}>Close</button>
             </div>
@@ -1424,20 +1648,37 @@ export function ExhibitionConsole({ onExitToCore }) {
         </div>
       )}
 
-      {/* Full-Screen Exhibitor Stall QR Modal */}
+      {/* Full-Screen Exhibitor Stall QR Modal (Branded) */}
       {fullScreenStallQr && exProfile && (
         <div className="modal-overlay" onClick={() => setFullScreenStallQr(false)}>
-          <div className="pass-card" style={{ maxWidth: '460px', textAlign: 'center', padding: '28px' }} onClick={e => e.stopPropagation()}>
-            <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--primary)', textTransform: 'uppercase' }}>
-              Scan to Connect • Paperless Business Card
+          <div className="pass-card" style={{ maxWidth: '490px', padding: '20px' }} onClick={e => e.stopPropagation()}>
+            <BrandedQrCard
+              branding={exProfile.branding || { eventName: exProfile.event_name }}
+              qrSrc={exProfile.stallQr}
+              badgeText="PAPERLESS BUSINESS CARD • REVERSE CONNECT"
+              headline={exProfile.company_name}
+              subline={`Stall ${exProfile.stall_number || '-'} • Scan to Share Contact with DPDP Consent`}
+              codeText={`STALL ${exProfile.stall_number || ''}`}
+              accentColor="#4f46e5"
+            />
+            <div style={{ display: 'flex', gap: '8px', marginTop: '12px' }}>
+              <button
+                type="button"
+                className="btn-secondary"
+                style={{ flex: 1 }}
+                onClick={() => downloadBrandedQrPng({
+                  branding: exProfile.branding || { eventName: exProfile.event_name },
+                  qrSrc: exProfile.stallQr,
+                  headline: exProfile.company_name,
+                  subline: `Stall ${exProfile.stall_number || '-'} • Scan to Connect`,
+                  codeText: `STALL ${exProfile.stall_number || ''}`,
+                  filename: `Stall-${exProfile.stall_number || 'QR'}-Branded.png`
+                })}
+              >
+                ⬇️ Download PNG
+              </button>
+              <button type="button" className="btn-primary" style={{ flex: 1 }} onClick={() => setFullScreenStallQr(false)}>Exit Full Screen</button>
             </div>
-            <h2 style={{ margin: '6px 0 4px' }}>{exProfile.company_name}</h2>
-            <div style={{ fontSize: '15px', fontWeight: 700, marginBottom: '14px' }}>Stall {exProfile.stall_number || '-'}</div>
-            <img src={exProfile.stallQr} alt="Booth Reverse Connect QR" style={{ width: '270px', height: '270px' }} />
-            <p style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '10px' }}>
-              Scan with your phone camera &rarr; select which contact details to share &rarr; instant DPDP-consented handshake.
-            </p>
-            <button type="button" className="btn-primary" style={{ marginTop: '12px', width: '100%' }} onClick={() => setFullScreenStallQr(false)}>Exit Full Screen</button>
           </div>
         </div>
       )}

@@ -87,8 +87,14 @@ function initExhibitionDb() {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       slug TEXT UNIQUE NOT NULL,
       name TEXT NOT NULL,
+      edition_label TEXT DEFAULT '5th Edition • Udyami Vokkaliga',
       organizer_name TEXT NOT NULL DEFAULT 'First Circle',
-      processor_name TEXT NOT NULL DEFAULT 'Spanadana Innovative Technologies',
+      processor_name TEXT NOT NULL DEFAULT 'Spandana Innovative Technologies',
+      organizer_logo TEXT DEFAULT '/exhibition/first-circle-logo.png',
+      swagatham_logo TEXT DEFAULT '/logo.png',
+      spandana_logo TEXT DEFAULT '/exhibition/spandana-logo.png',
+      banner_image TEXT DEFAULT '/exhibition/first-circle-expo-2027-banner.jpg',
+      public_base_url TEXT,
       venue TEXT,
       start_date TEXT NOT NULL,
       end_date TEXT NOT NULL,
@@ -284,6 +290,13 @@ function initExhibitionDb() {
 
   // Safe schema upgrades for existing exhibitions.db files
   try { exDb.exec("ALTER TABLE exhibition_users ADD COLUMN stall_type TEXT DEFAULT 'MAIN_STALL'"); } catch {}
+  try { exDb.exec("ALTER TABLE exhibition_events ADD COLUMN edition_label TEXT DEFAULT '5th Edition • Udyami Vokkaliga'"); } catch {}
+  try { exDb.exec("ALTER TABLE exhibition_events ADD COLUMN organizer_logo TEXT DEFAULT '/exhibition/first-circle-logo.png'"); } catch {}
+  try { exDb.exec("ALTER TABLE exhibition_events ADD COLUMN swagatham_logo TEXT DEFAULT '/logo.png'"); } catch {}
+  try { exDb.exec("ALTER TABLE exhibition_events ADD COLUMN spandana_logo TEXT DEFAULT '/exhibition/spandana-logo.png'"); } catch {}
+  try { exDb.exec("UPDATE exhibition_events SET spandana_logo='/exhibition/spandana-logo.png' WHERE spandana_logo='/exhibition/spandana-logo.svg' OR spandana_logo IS NULL"); } catch {}
+  try { exDb.exec("ALTER TABLE exhibition_events ADD COLUMN banner_image TEXT DEFAULT '/exhibition/first-circle-expo-2027-banner.jpg'"); } catch {}
+  try { exDb.exec("ALTER TABLE exhibition_events ADD COLUMN public_base_url TEXT"); } catch {}
 
   seedDemoExhibitionIfEmpty(exDb);
   upgradeLegacySeededDefaults(exDb);
@@ -306,16 +319,34 @@ function upgradeLegacySeededDefaults(exDb) {
       exDb.prepare('UPDATE exhibition_users SET password_hash=? WHERE id=?').run(bcrypt.hashSync(pair.strong, 10), row.id);
     }
   }
-  // Align seeded event defaults with MOM (3-day repeat entry allowed, Crimson Lotus venue, FARMER category)
-  const ev = exDb.prepare("SELECT * FROM exhibition_events WHERE slug='first-circle-2026'").get();
+  // Align seeded event defaults with First Circle Expo 2027 banner + MOM
+  const ev = exDb.prepare("SELECT * FROM exhibition_events WHERE slug IN ('first-circle-expo-2027', 'first-circle-2026') ORDER BY id ASC LIMIT 1").get();
   if (ev) {
     const cats = JSON.parse(ev.categories_json || '[]');
     if (!cats.includes('FARMER')) {
       cats.splice(1, 0, 'FARMER');
       exDb.prepare('UPDATE exhibition_events SET categories_json=? WHERE id=?').run(JSON.stringify(cats), ev.id);
     }
-    if (ev.venue === 'Spoorthy Convention Pavilion, Bengaluru') {
-      exDb.prepare("UPDATE exhibition_events SET venue='Crimson Lotus Building Conference Hall', reentry_policy='ALLOW_MULTIPLE' WHERE id=?").run(ev.id);
+    const isOldSeeded = ev.venue === 'Spoorthy Convention Pavilion, Bengaluru' || ev.venue === 'Crimson Lotus Building Conference Hall';
+    if (isOldSeeded) {
+      exDb.prepare(`
+        UPDATE exhibition_events
+        SET slug = 'first-circle-expo-2027',
+            name = 'First Circle Udyami Vokkaliga Expo 2027',
+            edition_label = '5th Edition • Udyami Vokkaliga',
+            organizer_name = 'First Circle',
+            processor_name = 'Spandana Innovative Technologies',
+            venue = 'Gate No. 4, Gayatri Grand & Gayatri Vriksha, Palace Grounds, Bengaluru',
+            start_date = '2027-01-08',
+            end_date = '2027-01-10',
+            retention_expires_at = '2027-02-09',
+            reentry_policy = 'ALLOW_MULTIPLE',
+            organizer_logo = COALESCE(organizer_logo, '/exhibition/first-circle-logo.png'),
+            swagatham_logo = COALESCE(swagatham_logo, '/logo.png'),
+            spandana_logo = COALESCE(spandana_logo, '/exhibition/spandana-logo.png'),
+            banner_image = COALESCE(banner_image, '/exhibition/first-circle-expo-2027-banner.jpg')
+        WHERE id = ?
+      `).run(ev.id);
     }
   }
 }
@@ -324,26 +355,29 @@ function seedDemoExhibitionIfEmpty(exDb) {
   const count = exDb.prepare('SELECT COUNT(*) c FROM exhibition_events').get().c;
   if (count > 0) return;
 
-  const retentionExpires = new Date(Date.now() + 35 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-  const start = new Date().toISOString().slice(0, 10);
-  const end = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-
   const ev = exDb.prepare(`
     INSERT INTO exhibition_events (
-      slug, name, organizer_name, processor_name, venue, start_date, end_date,
+      slug, name, edition_label, organizer_name, processor_name,
+      organizer_logo, swagatham_logo, spandana_logo, banner_image,
+      venue, start_date, end_date,
       status, reentry_policy, retention_days, retention_expires_at,
       dpo_name, dpo_email, notice_version, sessions_json, categories_json
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'ACTIVE', 'ALLOW_MULTIPLE', 30, ?, ?, ?, 'v1.0-DPDP-2023', ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', 'ALLOW_MULTIPLE', 30, ?, ?, ?, 'v1.0-DPDP-2023', ?, ?)
   `).run(
-    'first-circle-2026',
-    'First Circle Business & Innovation Exhibition',
-    'First Circle (Spoorthy Group)',
-    'Spanadana Innovative Technologies',
-    'Crimson Lotus Building Conference Hall',
-    start,
-    end,
-    retentionExpires,
-    'DPO - First Circle & Spanadana',
+    'first-circle-expo-2027',
+    'First Circle Udyami Vokkaliga Expo 2027',
+    '5th Edition • Udyami Vokkaliga',
+    'First Circle',
+    'Spandana Innovative Technologies',
+    '/exhibition/first-circle-logo.png',
+    '/logo.png',
+    '/exhibition/spandana-logo.png',
+    '/exhibition/first-circle-expo-2027-banner.jpg',
+    'Gate No. 4, Gayatri Grand & Gayatri Vriksha, Palace Grounds, Bengaluru',
+    '2027-01-08',
+    '2027-01-10',
+    '2027-02-09',
+    'DPO - First Circle & Spandana',
     'dpo@spandanatech.in',
     JSON.stringify(['Inaugural Keynote', 'Main Exhibition Hall (144 Stalls)', 'Santhe Marketplace', 'Farmer & Agri Outreach']),
     JSON.stringify(['GENERAL', 'FARMER', 'TRADE_BUYER', 'VIP', 'SPEAKER', 'MEDIA', 'DELEGATE'])
@@ -446,6 +480,39 @@ export function mountExhibitionModule(app, { secret }) {
     };
   }
 
+  function formatEventBranding(ev) {
+    return {
+      eventName: ev.event_name || ev.name,
+      editionLabel: ev.edition_label || '5th Edition • Udyami Vokkaliga',
+      venue: ev.event_venue || ev.venue || '',
+      startDate: ev.start_date,
+      endDate: ev.end_date,
+      organizerName: ev.organizer_name || 'First Circle',
+      processorName: ev.processor_name || 'Spandana Innovative Technologies',
+      organizerLogo: ev.organizer_logo || '/exhibition/first-circle-logo.png',
+      swagathamLogo: ev.swagatham_logo || '/logo.png',
+      spandanaLogo: ev.spandana_logo || '/exhibition/spandana-logo.png',
+      bannerImage: ev.banner_image || '/exhibition/first-circle-expo-2027-banner.jpg',
+      publicBaseUrl: ev.public_base_url || ''
+    };
+  }
+
+  function findEventBySlugOrAlias(slug) {
+    if (!slug) return exDb.prepare("SELECT * FROM exhibition_events WHERE status='ACTIVE' ORDER BY id ASC LIMIT 1").get();
+    let ev = exDb.prepare('SELECT * FROM exhibition_events WHERE slug=?').get(slug);
+    if (!ev && (slug === 'first-circle-2026' || slug === 'first-circle-expo-2027')) {
+      ev = exDb.prepare("SELECT * FROM exhibition_events WHERE slug IN ('first-circle-expo-2027','first-circle-2026') ORDER BY id ASC LIMIT 1").get();
+    }
+    return ev;
+  }
+
+  function getEventBaseUrl(req, ev) {
+    if (ev && ev.public_base_url && String(ev.public_base_url).trim()) {
+      return String(ev.public_base_url).trim().replace(/\/$/, '');
+    }
+    return getAppBaseUrl(req);
+  }
+
   // ==================== STATUS & ISOLATION HEALTH ====================
   router.get('/status', (req, res) => {
     let dbSizeBytes = 0;
@@ -503,6 +570,7 @@ export function mountExhibitionModule(app, { secret }) {
       id: ev.id,
       slug: ev.slug,
       name: ev.name,
+      edition_label: ev.edition_label,
       organizer_name: ev.organizer_name,
       venue: ev.venue,
       start_date: ev.start_date,
@@ -511,17 +579,19 @@ export function mountExhibitionModule(app, { secret }) {
       reentry_policy: ev.reentry_policy,
       sessions: JSON.parse(ev.sessions_json || '[]'),
       categories: JSON.parse(ev.categories_json || '[]'),
+      branding: formatEventBranding(ev),
       dpdpNotice: formatEventNotice(ev)
     })));
   });
 
   router.get('/public/event/:slug', (req, res) => {
-    const ev = exDb.prepare('SELECT * FROM exhibition_events WHERE slug=?').get(req.params.slug);
+    const ev = findEventBySlugOrAlias(req.params.slug);
     if (!ev) return res.status(404).json({ message: 'Exhibition event not found' });
     res.json({
       id: ev.id,
       slug: ev.slug,
       name: ev.name,
+      edition_label: ev.edition_label,
       organizer_name: ev.organizer_name,
       venue: ev.venue,
       start_date: ev.start_date,
@@ -530,6 +600,7 @@ export function mountExhibitionModule(app, { secret }) {
       reentry_policy: ev.reentry_policy,
       sessions: JSON.parse(ev.sessions_json || '[]'),
       categories: JSON.parse(ev.categories_json || '[]'),
+      branding: formatEventBranding(ev),
       dpdpNotice: formatEventNotice(ev)
     });
   });
@@ -633,7 +704,7 @@ export function mountExhibitionModule(app, { secret }) {
     }
 
     exAudit(event.id, actorUserId, actorRole, 'VISITOR_REGISTERED', 'VISITOR', visitorId, `${regType} (${category}) via ${counter_id || 'Online'}`);
-    const baseUrl = getAppBaseUrl(req);
+    const baseUrl = getEventBaseUrl(req, event);
     const passUrl = `${baseUrl}/?exhibitionPass=${passToken}`;
     return {
       ok: true,
@@ -650,8 +721,8 @@ export function mountExhibitionModule(app, { secret }) {
 
   router.post('/public/register', async (req, res) => {
     try {
-      const slug = req.body?.eventSlug || 'first-circle-2026';
-      const ev = exDb.prepare('SELECT * FROM exhibition_events WHERE slug=?').get(slug);
+      const slug = req.body?.eventSlug || 'first-circle-expo-2027';
+      const ev = findEventBySlugOrAlias(slug);
       if (!ev) return res.status(404).json({ message: 'Exhibition event not found' });
       if (ev.status !== 'ACTIVE') return res.status(400).json({ message: 'Registration is closed for this exhibition' });
 
@@ -660,7 +731,7 @@ export function mountExhibitionModule(app, { secret }) {
 
       const qrPayload = JSON.stringify({ t: 'SWAGATHAM_EX', p: result.passToken, c: result.expressCode });
       const qr = await QRCode.toDataURL(qrPayload, { margin: 1, width: 320 });
-      res.status(201).json({ ...result, qr, eventName: ev.name, venue: ev.venue });
+      res.status(201).json({ ...result, qr, eventName: ev.name, venue: ev.venue, branding: formatEventBranding(ev) });
     } catch (err) {
       res.status(500).json({ message: err.message || 'Registration failed' });
     }
@@ -669,8 +740,9 @@ export function mountExhibitionModule(app, { secret }) {
   // ==================== DIGITAL SMART PASS & DPDP DATA PRINCIPAL RIGHTS ====================
   async function buildPassPayload(passToken) {
     const v = exDb.prepare(`
-      SELECT v.*, e.slug event_slug, e.name event_name, e.venue event_venue, e.start_date, e.end_date,
-             e.organizer_name, e.processor_name, e.dpo_name, e.dpo_email, e.retention_days, e.retention_expires_at, e.notice_version
+      SELECT v.*, e.slug event_slug, e.name event_name, e.edition_label, e.venue event_venue, e.start_date, e.end_date,
+             e.organizer_name, e.processor_name, e.organizer_logo, e.swagatham_logo, e.spandana_logo, e.banner_image, e.public_base_url,
+             e.dpo_name, e.dpo_email, e.retention_days, e.retention_expires_at, e.notice_version
       FROM exhibition_visitors v
       JOIN exhibition_events e ON e.id = v.event_id
       WHERE v.pass_token = ?
@@ -738,6 +810,7 @@ export function mountExhibitionModule(app, { secret }) {
         venue: v.event_venue,
         startDate: v.start_date,
         endDate: v.end_date,
+        branding: formatEventBranding(v),
         dpdpNotice: formatEventNotice(v)
       },
       consents: latestConsent,
@@ -855,8 +928,8 @@ export function mountExhibitionModule(app, { secret }) {
 
   // DPDP Grievance Submission
   router.post('/public/grievance', (req, res) => {
-    const { eventSlug = 'first-circle-2026', passToken, complainant_name, contact, category = 'CONSENT_OR_PRIVACY', description } = req.body || {};
-    const ev = exDb.prepare('SELECT id FROM exhibition_events WHERE slug=?').get(eventSlug);
+    const { eventSlug = 'first-circle-expo-2027', passToken, complainant_name, contact, category = 'CONSENT_OR_PRIVACY', description } = req.body || {};
+    const ev = findEventBySlugOrAlias(eventSlug);
     if (!ev) return res.status(404).json({ message: 'Event not found' });
     if (!complainant_name || !description) return res.status(400).json({ message: 'Name and grievance description are required' });
 
@@ -881,7 +954,9 @@ export function mountExhibitionModule(app, { secret }) {
   router.get('/public/stall/:stallToken', (req, res) => {
     const exUser = exDb.prepare(`
       SELECT u.id, u.name, u.stall_number, u.company_name, u.stall_token, e.slug as event_slug, e.name as event_name,
-             e.organizer_name, e.processor_name, e.dpo_name, e.dpo_email, e.retention_days, e.retention_expires_at, e.notice_version
+             e.edition_label, e.venue as event_venue, e.start_date, e.end_date,
+             e.organizer_name, e.processor_name, e.organizer_logo, e.swagatham_logo, e.spandana_logo, e.banner_image, e.public_base_url,
+             e.dpo_name, e.dpo_email, e.retention_days, e.retention_expires_at, e.notice_version
       FROM exhibition_users u
       JOIN exhibition_events e ON e.id = u.event_id
       WHERE u.stall_token = ? AND u.active = 1 AND u.role = 'EXHIBITOR'
@@ -898,6 +973,7 @@ export function mountExhibitionModule(app, { secret }) {
       event: {
         slug: exUser.event_slug,
         name: exUser.event_name,
+        branding: formatEventBranding(exUser),
         dpdpNotice: formatEventNotice(exUser)
       }
     });
@@ -1364,8 +1440,9 @@ export function mountExhibitionModule(app, { secret }) {
   // ==================== GROUP QR PASSES (MINISTERS, VIP DELEGATIONS, BUSLOADS) ====================
   router.get('/public/group-pass/:groupToken', async (req, res) => {
     const gp = exDb.prepare(`
-      SELECT gp.*, e.slug as event_slug, e.name as event_name, e.venue as event_venue, e.start_date, e.end_date,
-             e.organizer_name, e.processor_name, e.dpo_name, e.dpo_email, e.retention_days, e.retention_expires_at, e.notice_version
+      SELECT gp.*, e.slug as event_slug, e.name as event_name, e.edition_label, e.venue as event_venue, e.start_date, e.end_date,
+             e.organizer_name, e.processor_name, e.organizer_logo, e.swagatham_logo, e.spandana_logo, e.banner_image, e.public_base_url,
+             e.dpo_name, e.dpo_email, e.retention_days, e.retention_expires_at, e.notice_version
       FROM exhibition_group_passes gp
       JOIN exhibition_events e ON e.id = gp.event_id
       WHERE gp.group_token = ?
@@ -1394,6 +1471,7 @@ export function mountExhibitionModule(app, { secret }) {
         venue: gp.event_venue,
         startDate: gp.start_date,
         endDate: gp.end_date,
+        branding: formatEventBranding(gp),
         dpdpNotice: formatEventNotice(gp)
       },
       qr
@@ -1410,7 +1488,8 @@ export function mountExhibitionModule(app, { secret }) {
       WHERE event_id = ?
       ORDER BY id DESC
     `).all(eventId);
-    const baseUrl = getAppBaseUrl(req);
+    const ev = exDb.prepare('SELECT public_base_url FROM exhibition_events WHERE id=?').get(eventId);
+    const baseUrl = getEventBaseUrl(req, ev);
     res.json(rows.map(r => ({
       ...r,
       remaining_slots: Math.max(0, r.max_slots - r.used_slots),
@@ -1439,7 +1518,8 @@ export function mountExhibitionModule(app, { secret }) {
       category, slots, notes || null
     );
 
-    const groupUrl = `${getAppBaseUrl(req)}/?groupPass=${groupToken}`;
+    const ev = exDb.prepare('SELECT public_base_url FROM exhibition_events WHERE id=?').get(eventId);
+    const groupUrl = `${getEventBaseUrl(req, ev)}/?groupPass=${groupToken}`;
     const qrPayload = JSON.stringify({ t: 'SWAGATHAM_GRP', g: groupToken, gc: groupCode });
     const qr = await QRCode.toDataURL(qrPayload, { margin: 1, width: 320 });
     exAudit(eventId, req.exUser.id, req.exUser.role, 'GROUP_PASS_CREATED', 'GROUP_PASS', Number(ins.lastInsertRowid), `${groupCode} (${slots} slots)`);
@@ -1478,14 +1558,16 @@ export function mountExhibitionModule(app, { secret }) {
       return res.json({ adminPreview: true, message: 'Logged in as Core Admin. Select an exhibitor account in Admin console or log in as Exhibitor.' });
     }
     const u = exDb.prepare(`
-      SELECT u.id, u.name, u.username, u.stall_number, u.company_name, u.stall_token, u.event_id, e.name as event_name, e.slug as event_slug
+      SELECT u.id, u.name, u.username, u.stall_number, u.stall_type, u.company_name, u.stall_token, u.event_id,
+             e.name as event_name, e.slug as event_slug, e.edition_label, e.venue as event_venue, e.start_date, e.end_date,
+             e.organizer_name, e.processor_name, e.organizer_logo, e.swagatham_logo, e.spandana_logo, e.banner_image, e.public_base_url
       FROM exhibition_users u
       JOIN exhibition_events e ON e.id = u.event_id
       WHERE u.id = ?
     `).get(req.exUser.id);
-    const stallUrl = `${getAppBaseUrl(req)}/?stallConnect=${u.stall_token}`;
+    const stallUrl = `${getEventBaseUrl(req, u)}/?stallConnect=${u.stall_token}`;
     const stallQr = await QRCode.toDataURL(stallUrl, { margin: 1, width: 320 });
-    res.json({ ...u, stallUrl, stallQr });
+    res.json({ ...u, stallUrl, stallQr, branding: formatEventBranding(u) });
   });
 
   router.post('/exhibitor/scan-visitor', exAuth('EXHIBITOR'), (req, res) => {
@@ -1677,8 +1759,47 @@ export function mountExhibitionModule(app, { secret }) {
       ...ev,
       sessions: JSON.parse(ev.sessions_json || '[]'),
       categories: JSON.parse(ev.categories_json || '[]'),
+      branding: formatEventBranding(ev),
       dpdpNotice: formatEventNotice(ev)
     })));
+  });
+
+  // SUPER ADMIN ONLY: Exhibition Master Data Configuration (Name, Venue, Dates, Logos, URL)
+  router.put('/admin/master-data/:id', exAuth(), (req, res) => {
+    if (req.exUser.role !== 'SUPER_ADMIN') {
+      return res.status(403).json({ message: 'Forbidden: Only Super Admin can update Exhibition Master Data.' });
+    }
+    const ev = exDb.prepare('SELECT * FROM exhibition_events WHERE id=?').get(req.params.id);
+    if (!ev) return res.status(404).json({ message: 'Exhibition event not found' });
+
+    const {
+      name, edition_label, venue, start_date, end_date,
+      organizer_name, processor_name, organizer_logo, swagatham_logo, spandana_logo, banner_image, public_base_url
+    } = req.body || {};
+
+    exDb.prepare(`
+      UPDATE exhibition_events
+      SET name=?, edition_label=?, venue=?, start_date=?, end_date=?,
+          organizer_name=?, processor_name=?, organizer_logo=?, swagatham_logo=?, spandana_logo=?, banner_image=?, public_base_url=?
+      WHERE id=?
+    `).run(
+      name && String(name).trim() ? String(name).trim() : ev.name,
+      edition_label !== undefined ? edition_label : ev.edition_label,
+      venue !== undefined ? venue : ev.venue,
+      start_date || ev.start_date,
+      end_date || ev.end_date,
+      organizer_name && String(organizer_name).trim() ? String(organizer_name).trim() : ev.organizer_name,
+      processor_name && String(processor_name).trim() ? String(processor_name).trim() : ev.processor_name,
+      organizer_logo !== undefined ? (organizer_logo || '/exhibition/first-circle-logo.png') : ev.organizer_logo,
+      swagatham_logo !== undefined ? (swagatham_logo || '/logo.png') : ev.swagatham_logo,
+      spandana_logo !== undefined ? (spandana_logo || '/exhibition/spandana-logo.png') : ev.spandana_logo,
+      banner_image !== undefined ? banner_image : ev.banner_image,
+      public_base_url !== undefined ? String(public_base_url || '').trim() : ev.public_base_url,
+      ev.id
+    );
+    exAudit(ev.id, req.exUser.id, req.exUser.role, 'MASTER_DATA_UPDATED', 'EVENT', ev.id, `Updated Exhibition Master Data (${name || ev.name})`);
+    const updated = exDb.prepare('SELECT * FROM exhibition_events WHERE id=?').get(ev.id);
+    res.json({ message: 'Exhibition Master Data updated by Super Admin.', branding: formatEventBranding(updated) });
   });
 
   router.post('/admin/events', exAuth(), (req, res) => {

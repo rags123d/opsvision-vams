@@ -1756,7 +1756,7 @@ function Shell({ user, setUser, logout }) {
                 onClick={() => { window.location.href = '/?exhibitionPortal=1'; }}
                 title="Launch isolated Exhibition Suite (separate DB)"
               >
-                <Icons.QR />
+                <Icons.Pass />
                 <span>Exhibition Suite</span>
                 <span className="nav-badge" style={{ background: '#059669' }}>DPDP</span>
               </button>

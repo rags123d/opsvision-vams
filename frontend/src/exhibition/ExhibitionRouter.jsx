@@ -23,7 +23,7 @@ export function getExhibitionRouteMatch() {
   const exParam = params.get('exhibition');
   if (exParam || path === '/exhibition' || path.startsWith('/exhibition/')) {
     const pathSlug = path.startsWith('/exhibition/') ? path.replace('/exhibition/', '').split('/')[0] : '';
-    const slug = (exParam && exParam !== '1' && exParam !== 'true') ? exParam : (pathSlug || 'first-circle-2026');
+    const slug = (exParam && exParam !== '1' && exParam !== 'true') ? exParam : (pathSlug || 'first-circle-expo-2027');
     return {
       type: 'REGISTER',
       slug,

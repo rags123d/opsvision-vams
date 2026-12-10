@@ -85,6 +85,10 @@ export async function exApi(path, opts = {}) {
     data = { message: text || 'Request failed' };
   }
   if (!res.ok) {
+    if (res.status === 401 && !path.startsWith('/auth/login') && !path.startsWith('/public/')) {
+      clearExSession();
+      window.dispatchEvent(new CustomEvent('swagatham-ex-auth-expired', { detail: data.message || 'Session expired. Please sign in again.' }));
+    }
     const err = new Error(data.message || `HTTP ${res.status}`);
     err.status = res.status;
     err.data = data;
