@@ -1247,9 +1247,42 @@ function Login({ onLogin }) {
 }
 
 // App Shell with Left Sidebar & Persistent Session Auth Router
+async function subscribeToPush() {
+  try {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return;
+    const perm = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+    if (perm !== 'granted') return;
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      const { publicKey } = await (await fetch('/api/push/vapid-public-key')).json();
+      const padding = '='.repeat((4 - (publicKey.length % 4)) % 4);
+      const base64 = (publicKey + padding).replace(/-/g, '+').replace(/_/g, '/');
+      const raw = atob(base64);
+      const key = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i++) key[i] = raw.charCodeAt(i);
+      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+    }
+    const token = localStorage.getItem('token');
+    if (token && sub) {
+      await fetch('/api/push/subscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+        body: JSON.stringify(sub.toJSON())
+      });
+    }
+  } catch (err) {
+    console.warn('[VAMS Push] Subscribe skipped:', err.message);
+  }
+}
+
 function App() {
   const [user, setUser] = useState(() => JSON.parse(localStorage.getItem('user') || 'null'));
   const [initializing, setInitializing] = useState(true);
+
+  useEffect(() => {
+    if (user) subscribeToPush();
+  }, [user]);
 
   useEffect(() => {
     // Enable browser persistent storage API to prevent mobile OS eviction

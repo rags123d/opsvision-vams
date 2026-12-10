@@ -10,6 +10,7 @@ import { fileURLToPath } from 'url';
 import nodemailer from 'nodemailer';
 import crypto from 'crypto';
 import fs from 'fs';
+import webpush from 'web-push';
 
 dotenv.config();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -467,12 +468,56 @@ async function sendEmail({ to, subject, html, text, meta = null }) {
 }
 
 // In-App Notification Helper (stores ISO 8601 UTC timestamp)
+db.exec(`CREATE TABLE IF NOT EXISTS push_subscriptions(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  endpoint TEXT UNIQUE NOT NULL,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  created_at TEXT NOT NULL
+)`);
+
+const vapidPath = path.join(__dirname, '../vapid.json');
+let vapidKeys = { publicKey: process.env.VAPID_PUBLIC_KEY, privateKey: process.env.VAPID_PRIVATE_KEY };
+if (!vapidKeys.publicKey || !vapidKeys.privateKey) {
+  if (fs.existsSync(vapidPath)) {
+    vapidKeys = JSON.parse(fs.readFileSync(vapidPath, 'utf8'));
+  } else {
+    vapidKeys = webpush.generateVAPIDKeys();
+    fs.writeFileSync(vapidPath, JSON.stringify(vapidKeys, null, 2));
+  }
+}
+webpush.setVapidDetails('mailto:support@spandanatech.in', vapidKeys.publicKey, vapidKeys.privateKey);
+
+function sendWebPush({ user_id = null, target_role = null, title, message }) {
+  try {
+    let subs = [];
+    if (user_id) {
+      subs = db.prepare('SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = ?').all(user_id);
+    } else if (target_role) {
+      subs = db.prepare('SELECT ps.id, ps.endpoint, ps.p256dh, ps.auth FROM push_subscriptions ps JOIN users u ON ps.user_id = u.id WHERE u.role = ? AND u.active = 1').all(target_role);
+    }
+    const payload = JSON.stringify({ title: title || 'Swagatham VMS', body: message || '', url: '/' });
+    for (const s of subs) {
+      webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, payload)
+        .catch((err) => {
+          if (err.statusCode === 404 || err.statusCode === 410) {
+            db.prepare('DELETE FROM push_subscriptions WHERE id = ?').run(s.id);
+          }
+        });
+    }
+  } catch (err) {
+    console.error('[VAMS PUSH ERROR]', err.message);
+  }
+}
+
 function createNotification({ user_id = null, target_role = null, type, title, message, link_id = null }) {
   try {
     const createdAt = new Date().toISOString();
     db.prepare('INSERT INTO notifications(user_id,target_role,type,title,message,link_id,created_at) VALUES(?,?,?,?,?,?,?)').run(
       user_id, target_role, type, title, message, link_id, createdAt
     );
+    sendWebPush({ user_id, target_role, title, message });
   } catch (err) {
     console.error('[VAMS NOTIFICATION ERROR]', err.message);
   }
@@ -492,24 +537,24 @@ function logPassStateChange(visitId, fromStatus, toStatus, actorId, actorType, n
 const uCount = db.prepare('SELECT COUNT(*) c FROM users').get().c;
 if (!uCount) {
   const add = db.prepare('INSERT INTO users(username,password,name,role,department,email) VALUES(?,?,?,?,?,?)');
-  add.run('superadmin', bcrypt.hashSync('super123', 10), 'Super Administrator', 'SUPER_ADMIN', 'Executive', 'superadmin@opsvision.com');
-  add.run('admin', bcrypt.hashSync('admin123', 10), 'System Administrator', 'ADMIN', 'Administration', 'admin@opsvision.com');
-  add.run('ceo', bcrypt.hashSync('ceo123', 10), 'Chief Executive Officer', 'CEO', 'Executive', 'ceo@opsvision.com');
-  add.run('guard', bcrypt.hashSync('guard123', 10), 'Security Guard', 'GUARD', 'Security', 'guard@opsvision.com');
-  add.run('reception', bcrypt.hashSync('reception123', 10), 'Reception Desk', 'RECEPTION', 'Reception', 'reception@opsvision.com');
-  add.run('employee', bcrypt.hashSync('employee123', 10), 'Demo Host', 'HOST', 'Operations', 'host.demo@opsvision.com');
+  add.run('superadmin', bcrypt.hashSync('Super@Ops2026', 10), 'Super Administrator', 'SUPER_ADMIN', 'Executive', 'superadmin@opsvision.com');
+  add.run('admin', bcrypt.hashSync('Admin@Ops2026', 10), 'System Administrator', 'ADMIN', 'Administration', 'admin@opsvision.com');
+  add.run('ceo', bcrypt.hashSync('Ceo@Ops2026', 10), 'Chief Executive Officer', 'CEO', 'Executive', 'ceo@opsvision.com');
+  add.run('guard', bcrypt.hashSync('Guard@Ops2026', 10), 'Security Guard', 'GUARD', 'Security', 'guard@opsvision.com');
+  add.run('reception', bcrypt.hashSync('Reception@Ops2026', 10), 'Reception Desk', 'RECEPTION', 'Reception', 'reception@opsvision.com');
+  add.run('employee', bcrypt.hashSync('Employee@Ops2026', 10), 'Demo Host', 'HOST', 'Operations', 'host.demo@opsvision.com');
 }
 
 // Ensure CEO and SUPER_ADMIN exist even if users table already had initial seeds
 const superAdminCheck = db.prepare("SELECT id FROM users WHERE username='superadmin'").get();
 if (!superAdminCheck) {
   db.prepare('INSERT INTO users(username,password,name,role,department,email,active) VALUES(?,?,?,?,?,?,1)')
-    .run('superadmin', bcrypt.hashSync('super123', 10), 'Super Administrator', 'SUPER_ADMIN', 'Executive', 'superadmin@opsvision.com');
+    .run('superadmin', bcrypt.hashSync('Super@Ops2026', 10), 'Super Administrator', 'SUPER_ADMIN', 'Executive', 'superadmin@opsvision.com');
 }
 const ceoCheck = db.prepare("SELECT id FROM users WHERE username='ceo'").get();
 if (!ceoCheck) {
   db.prepare('INSERT INTO users(username,password,name,role,department,email,active) VALUES(?,?,?,?,?,?,1)')
-    .run('ceo', bcrypt.hashSync('ceo123', 10), 'Chief Executive Officer', 'CEO', 'Executive', 'ceo@opsvision.com');
+    .run('ceo', bcrypt.hashSync('Ceo@Ops2026', 10), 'Chief Executive Officer', 'CEO', 'Executive', 'ceo@opsvision.com');
 }
 
 // Seed default "Person to Meet (Host)" master data if not present
@@ -521,7 +566,7 @@ if (!hCount) {
     ['host_priya', 'Priya Nair', 'Human Resources', 'priya.nair@opsvision.com'],
     ['host_amit', 'Amit Verma', 'Information Technology', 'amit.verma@opsvision.com']
   ];
-  for (const h of hostData) hs.run(h[0], bcrypt.hashSync('host123', 10), h[1], 'HOST', h[2], h[3]);
+  for (const h of hostData) hs.run(h[0], bcrypt.hashSync('Host@Ops2026', 10), h[1], 'HOST', h[2], h[3]);
 }
 
 // Seed master data
@@ -2482,6 +2527,22 @@ app.get('/api/public/email-preview', (req, res) => {
 
   res.setHeader('Content-Type', 'text/html');
   res.send(html);
+});
+
+app.get('/api/push/vapid-public-key', (req, res) => {
+  res.json({ publicKey: vapidKeys.publicKey });
+});
+
+app.post('/api/push/subscribe', auth, (req, res) => {
+  const sub = req.body;
+  if (!sub || !sub.endpoint || !sub.keys?.p256dh || !sub.keys?.auth) {
+    return res.status(400).json({ message: 'Invalid push subscription' });
+  }
+  db.prepare(`INSERT INTO push_subscriptions(user_id, endpoint, p256dh, auth, created_at)
+    VALUES(?, ?, ?, ?, ?)
+    ON CONFLICT(endpoint) DO UPDATE SET user_id=excluded.user_id, p256dh=excluded.p256dh, auth=excluded.auth`)
+    .run(req.user.id, sub.endpoint, sub.keys.p256dh, sub.keys.auth, new Date().toISOString());
+  res.json({ ok: true });
 });
 
 app.listen(process.env.PORT || 8000, () => console.log(`OpsVision VAMS API running on http://localhost:${process.env.PORT || 8000}`));
