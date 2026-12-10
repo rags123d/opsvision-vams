@@ -10,7 +10,7 @@ import { fileURLToPath } from 'url';
 import nodemailer from 'nodemailer';
 import crypto from 'crypto';
 import fs from 'fs';
-import webpush from 'web-push';
+import * as webpush from 'web-push';
 
 dotenv.config();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
