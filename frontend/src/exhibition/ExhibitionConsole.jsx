@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   clearExSession,
   clearOfflineScans,
@@ -11,7 +11,14 @@ import {
   saveExSession
 } from './exhibitionApi.js';
 import { QrScannerBox } from './QrScanner.jsx';
-import { BrandedQrCard, downloadBrandedQrPng } from './BrandedQrCard.jsx';
+import { BrandedQrCard, downloadBrandedQrPng, getCategoryPassTheme } from './BrandedQrCard.jsx';
+import {
+  buildGroupWhatsAppShareUrl,
+  buildWhatsAppPassShareUrl,
+  CATEGORY_LABELS_I18N,
+  tx,
+  useVoiceFill
+} from './exhibitionI18nVoice.js';
 
 function ExhibitionLogin({ onLogin, onBackToCore, initialErr = '' }) {
   const [username, setUsername] = useState('');
@@ -105,11 +112,19 @@ export function ExhibitionConsole({ onExitToCore }) {
   const [lastScannedPayload, setLastScannedPayload] = useState('');
 
   // Assisted Registration State
+  const [deskLang, setDeskLang] = useState('en');
   const [assistedForm, setAssistedForm] = useState({
     name: '', mobile: '', email: '', company: '', category: 'GENERAL',
     consent_entry: false, consent_exhibitor: false, consent_updates: false
   });
   const [assistedMsg, setAssistedMsg] = useState('');
+  const [assistedResult, setAssistedResult] = useState(null);
+
+  const handleDeskVoiceFill = useCallback((patch) => {
+    if (!patch || Object.keys(patch).length === 0) return;
+    setAssistedForm(prev => ({ ...prev, ...patch }));
+  }, []);
+  const deskVoice = useVoiceFill({ lang: deskLang, onFill: handleDeskVoiceFill });
 
   // VIP & Group Pass State
   const [vipGuests, setVipGuests] = useState([]);
@@ -234,7 +249,7 @@ export function ExhibitionConsole({ onExitToCore }) {
       processor_name: activeEvent.processor_name || 'Spandana Innovative Technologies',
       organizer_logo: activeEvent.organizer_logo || '/exhibition/first-circle-logo.png',
       swagatham_logo: activeEvent.swagatham_logo || '/logo.png',
-      spandana_logo: activeEvent.spandana_logo || '/exhibition/spandana-logo.png',
+      spandana_logo: activeEvent.spandana_logo === '/exhibition/spandana-logo.png' ? '/exhibition/spandana-logo-blue.png' : (activeEvent.spandana_logo || '/exhibition/spandana-logo-blue.png'),
       banner_image: activeEvent.banner_image || '/exhibition/first-circle-expo-2027-banner.jpg',
       public_base_url: activeEvent.public_base_url || ''
     });
@@ -393,16 +408,28 @@ export function ExhibitionConsole({ onExitToCore }) {
   const submitAssisted = async (e) => {
     e.preventDefault();
     setAssistedMsg('');
+    setAssistedResult(null);
     if (!assistedForm.consent_entry) {
       setAssistedMsg('Error: Confirm visitor acknowledged DPDP notice & consented to Entry Registration.');
       return;
     }
     try {
+      const submittedSnapshot = { ...assistedForm };
       const res = await exApi('/gate/assisted-register', {
         method: 'POST',
         body: JSON.stringify({ ...assistedForm, eventId: activeEvent?.id, counter_id: counterName })
       });
-      setAssistedMsg(`Checked in ${assistedForm.name}! Express Code: ${res.expressCode} | Stall Share PIN: ${res.sharePin}`);
+      const passUrl = res.passUrl || `${window.location.origin}/?exhibitionPass=${res.passToken}`;
+      setAssistedResult({
+        name: submittedSnapshot.name,
+        mobile: submittedSnapshot.mobile,
+        category: res.category || submittedSnapshot.category,
+        expressCode: res.expressCode,
+        sharePin: res.sharePin,
+        passToken: res.passToken,
+        passUrl
+      });
+      setAssistedMsg(`Checked in ${submittedSnapshot.name}! Express Code: ${res.expressCode} | Stall Share PIN: ${res.sharePin}`);
       setAssistedForm({ name: '', mobile: '', email: '', company: '', category: 'GENERAL', consent_entry: false, consent_exhibitor: false, consent_updates: false });
       loadGateFeed();
       if (tab === 'vip') loadVipGuests();
@@ -519,6 +546,15 @@ export function ExhibitionConsole({ onExitToCore }) {
               🔗 Public Reg Link
             </a>
           )}
+          <a
+            href="/exhibition/guide.html"
+            target="_blank"
+            rel="noreferrer"
+            className="btn-secondary"
+            style={{ fontSize: '12px', textDecoration: 'none' }}
+          >
+            ❓ Help / Guide (EN + ಕನ್ನಡ)
+          </a>
           {onExitToCore && (
             <button type="button" className="btn-secondary" style={{ fontSize: '12px' }} onClick={onExitToCore}>
               ← Core VAMS
@@ -561,9 +597,9 @@ export function ExhibitionConsole({ onExitToCore }) {
               </div>
             )}
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '18px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 360px), 1fr))', gap: '18px', alignItems: 'start' }}>
               {/* Scanner Card */}
-              <div className="card" style={{ padding: '18px', borderRadius: '16px', background: 'var(--bg-card)', border: '1px solid var(--border-color)' }}>
+              <div className="card" style={{ padding: '18px', borderRadius: '16px', background: 'var(--bg-card)', border: '1px solid var(--border-color)', minWidth: 0, overflow: 'hidden' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', gap: '8px', flexWrap: 'wrap' }}>
                   <h3 style={{ margin: 0, fontSize: '16px' }}>⚡ Paperless Gate Entry Validator</h3>
                   <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
@@ -576,10 +612,10 @@ export function ExhibitionConsole({ onExitToCore }) {
                   </div>
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '10px', marginBottom: '12px' }}>
-                  <div>
-                    <label className="form-label">Counter / Gate</label>
-                    <select className="form-control" value={counterName} onChange={e => setCounterName(e.target.value)}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 160px), 1fr))', gap: '10px', marginBottom: '12px' }}>
+                  <div style={{ minWidth: 0 }}>
+                    <label className="form-label" style={{ display: 'block', marginBottom: '5px' }}>Counter / Gate</label>
+                    <select className="form-control" style={{ width: '100%' }} value={counterName} onChange={e => setCounterName(e.target.value)}>
                       <option>Main Gate - Counter 1</option>
                       <option>Main Gate - Counter 2</option>
                       <option>VIP Entry Gate</option>
@@ -587,20 +623,20 @@ export function ExhibitionConsole({ onExitToCore }) {
                       <option>Hall B Entry</option>
                     </select>
                   </div>
-                  <div>
-                    <label className="form-label">Scan Action</label>
-                    <select className="form-control" value={scanType} onChange={e => setScanType(e.target.value)}>
-                      <option value="ENTRY">Entry / Re-Entry Check-In</option>
+                  <div style={{ minWidth: 0 }}>
+                    <label className="form-label" style={{ display: 'block', marginBottom: '5px' }}>Scan Action</label>
+                    <select className="form-control" style={{ width: '100%' }} value={scanType} onChange={e => setScanType(e.target.value)}>
+                      <option value="ENTRY">Entry / Re-Entry</option>
                       <option value="EXIT">Gate Exit</option>
-                      <option value="SESSION">Session Attendance</option>
+                      <option value="SESSION">Session Scan</option>
                     </select>
                   </div>
-                  <div>
-                    <label className="form-label">Group Slot Increment</label>
-                    <select className="form-control" value={groupHeadcountInc} onChange={e => setGroupHeadcountInc(Number(e.target.value))}>
-                      <option value={1}>+1 (Individual / Single Slot)</option>
-                      <option value={5}>+5 (Small Delegation)</option>
-                      <option value={10}>+10 (Delegation Batch)</option>
+                  <div style={{ minWidth: 0 }}>
+                    <label className="form-label" style={{ display: 'block', marginBottom: '5px' }}>Group Slot Increment</label>
+                    <select className="form-control" style={{ width: '100%' }} value={groupHeadcountInc} onChange={e => setGroupHeadcountInc(Number(e.target.value))}>
+                      <option value={1}>+1 (Single Slot)</option>
+                      <option value={5}>+5 (Small Group)</option>
+                      <option value={10}>+10 (Batch)</option>
                       <option value={20}>+20 (Half Busload)</option>
                       <option value={40}>+40 (Full Busload)</option>
                     </select>
@@ -680,50 +716,160 @@ export function ExhibitionConsole({ onExitToCore }) {
               </div>
 
               {/* Assisted Counter Card */}
-              <div className="card" style={{ padding: '18px', borderRadius: '16px', background: 'var(--bg-card)', border: '1px solid var(--border-color)' }}>
-                <h3 style={{ margin: '0 0 10px', fontSize: '16px' }}>🙋 Assisted Counter / Instant Walk-In</h3>
-                <p style={{ margin: '0 0 12px', fontSize: '12px', color: 'var(--text-muted)' }}>
-                  For visitors without smartphones or needing volunteer assistance. Generates Express Code &amp; checks them in immediately with DPDP notice acknowledgment.
+              <div className="card" style={{ padding: '18px', borderRadius: '16px', background: 'var(--bg-card)', border: '1px solid var(--border-color)', minWidth: 0 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '8px' }}>
+                  <h3 style={{ margin: 0, fontSize: '16px' }}>{tx(deskLang, 'assistedTitle')}</h3>
+                  <div style={{ display: 'inline-flex', background: 'var(--bg-card-subtle)', border: '1px solid var(--border-color)', borderRadius: '999px', padding: '2px', gap: '2px' }}>
+                    {[{ id: 'en', label: 'EN' }, { id: 'kn', label: 'ಕನ್ನಡ' }].map(o => (
+                      <button
+                        key={o.id}
+                        type="button"
+                        onClick={() => setDeskLang(o.id)}
+                        style={{
+                          border: 'none', borderRadius: '999px', padding: '3px 10px', cursor: 'pointer', fontSize: '11px', fontWeight: 700,
+                          background: deskLang === o.id ? 'var(--primary)' : 'transparent',
+                          color: deskLang === o.id ? '#fff' : 'var(--text-muted)'
+                        }}
+                      >
+                        {o.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <p style={{ margin: '0 0 10px', fontSize: '12px', color: 'var(--text-muted)' }}>
+                  {tx(deskLang, 'assistedDesc')}
                 </p>
-                {assistedMsg && <div className={`alert-box ${assistedMsg.startsWith('Error') ? 'alert-error' : 'alert-success'}`} style={{ marginBottom: '10px', fontSize: '12px' }}>{assistedMsg}</div>}
+
+                {/* Voice-Fill Quick Bar for Walk-In Desk */}
+                <div style={{
+                  background: 'linear-gradient(135deg, rgba(5,150,105,0.08) 0%, rgba(79,70,229,0.08) 100%)',
+                  border: '1px solid var(--border-color)', borderRadius: '10px', padding: '9px 12px', marginBottom: '12px'
+                }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-main)' }}>
+                      🎙️ {tx(deskLang, 'voiceBarTitle')}
+                    </span>
+                    {deskVoice.listeningField === 'ALL' ? (
+                      <button type="button" className="btn-secondary" style={{ fontSize: '11px', padding: '4px 10px', background: '#fee2e2', color: '#b91c1c', borderColor: '#fca5a5' }} onClick={deskVoice.stopListening}>
+                        {tx(deskLang, 'voiceStopBtn')}
+                      </button>
+                    ) : (
+                      <button type="button" className="btn-primary" style={{ fontSize: '11.5px', padding: '5px 11px', background: '#059669' }} onClick={() => deskVoice.startListening('ALL')}>
+                        {tx(deskLang, 'voiceListenBtn')} ({deskLang === 'kn' ? 'ಕನ್ನಡ' : 'EN-IN'})
+                      </button>
+                    )}
+                  </div>
+                  {deskVoice.listeningField && (
+                    <div style={{ marginTop: '5px', fontSize: '11.5px', fontWeight: 700, color: '#dc2626' }}>
+                      ● {tx(deskLang, 'voiceListening')} {deskVoice.transcript ? `— "${deskVoice.transcript}"` : ''}
+                    </div>
+                  )}
+                  {deskVoice.voiceError && <div style={{ marginTop: '4px', fontSize: '11px', color: '#b45309' }}>{deskVoice.voiceError}</div>}
+                </div>
+
+                {assistedMsg && (
+                  <div className={`alert-box ${assistedMsg.startsWith('Error') ? 'alert-error' : 'alert-success'}`} style={{ marginBottom: '10px', fontSize: '12px' }}>
+                    <div>{assistedMsg}</div>
+                    {assistedResult && (
+                      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '8px' }}>
+                        <a
+                          href={buildWhatsAppPassShareUrl({
+                            mobile: assistedResult.mobile,
+                            eventName: activeEvent?.name,
+                            venue: activeEvent?.venue,
+                            startDate: activeEvent?.start_date,
+                            endDate: activeEvent?.end_date,
+                            visitorName: assistedResult.name,
+                            category: assistedResult.category,
+                            expressCode: assistedResult.expressCode,
+                            sharePin: assistedResult.sharePin,
+                            passUrl: assistedResult.passUrl,
+                            lang: deskLang
+                          })}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="btn-primary"
+                          style={{ padding: '5px 12px', fontSize: '11.5px', background: '#16a34a', textDecoration: 'none' }}
+                        >
+                          {tx(deskLang, 'assistedWhatsappBtn')} ({assistedResult.mobile})
+                        </a>
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          style={{ padding: '5px 10px', fontSize: '11.5px' }}
+                          onClick={() => navigator.clipboard?.writeText(assistedResult.passUrl)}
+                        >
+                          🔗 Copy Pass Link
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 <form onSubmit={submitAssisted} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                   <div className="form-grid">
                     <div className="form-group">
-                      <label className="form-label">Full Name *</label>
-                      <input required className="form-control" value={assistedForm.name} onChange={e => setAssistedForm(p => ({ ...p, name: e.target.value }))} />
+                      <label className="form-label">{tx(deskLang, 'fullName')} *</label>
+                      <div style={{ display: 'flex', gap: '4px' }}>
+                        <input required className="form-control" placeholder={tx(deskLang, 'fullNamePh')} value={assistedForm.name} onChange={e => setAssistedForm(p => ({ ...p, name: e.target.value }))} />
+                        {deskVoice.isSupported && (
+                          <button type="button" className="btn-secondary" style={{ padding: '0 9px', flexShrink: 0 }} title="Speak Name" onClick={() => deskVoice.listeningField === 'name' ? deskVoice.stopListening() : deskVoice.startListening('name')}>
+                            {deskVoice.listeningField === 'name' ? '🔴' : '🎤'}
+                          </button>
+                        )}
+                      </div>
                     </div>
                     <div className="form-group">
-                      <label className="form-label">Mobile (10 digits) *</label>
-                      <input required maxLength={10} className="form-control" value={assistedForm.mobile} onChange={e => setAssistedForm(p => ({ ...p, mobile: e.target.value.replace(/\D/g, '').slice(0, 10) }))} />
+                      <label className="form-label">{tx(deskLang, 'mobileLabel')} *</label>
+                      <div style={{ display: 'flex', gap: '4px' }}>
+                        <input required maxLength={10} className="form-control" placeholder={tx(deskLang, 'mobilePh')} value={assistedForm.mobile} onChange={e => setAssistedForm(p => ({ ...p, mobile: e.target.value.replace(/\D/g, '').slice(0, 10) }))} />
+                        {deskVoice.isSupported && (
+                          <button type="button" className="btn-secondary" style={{ padding: '0 9px', flexShrink: 0 }} title="Speak Mobile" onClick={() => deskVoice.listeningField === 'mobile' ? deskVoice.stopListening() : deskVoice.startListening('mobile')}>
+                            {deskVoice.listeningField === 'mobile' ? '🔴' : '🎤'}
+                          </button>
+                        )}
+                      </div>
                     </div>
                     <div className="form-group">
-                      <label className="form-label">Company</label>
-                      <input className="form-control" value={assistedForm.company} onChange={e => setAssistedForm(p => ({ ...p, company: e.target.value }))} />
+                      <label className="form-label">{tx(deskLang, 'companyLabel')}</label>
+                      <div style={{ display: 'flex', gap: '4px' }}>
+                        <input className="form-control" placeholder={tx(deskLang, 'companyPh')} value={assistedForm.company} onChange={e => setAssistedForm(p => ({ ...p, company: e.target.value }))} />
+                        {deskVoice.isSupported && (
+                          <button type="button" className="btn-secondary" style={{ padding: '0 9px', flexShrink: 0 }} title="Speak Company" onClick={() => deskVoice.listeningField === 'company' ? deskVoice.stopListening() : deskVoice.startListening('company')}>
+                            {deskVoice.listeningField === 'company' ? '🔴' : '🎤'}
+                          </button>
+                        )}
+                      </div>
                     </div>
                     <div className="form-group">
-                      <label className="form-label">Category</label>
+                      <label className="form-label">{tx(deskLang, 'categoryLabel')}</label>
                       <select className="form-control" value={assistedForm.category} onChange={e => setAssistedForm(p => ({ ...p, category: e.target.value }))}>
-                        {(activeEvent?.categories || ['GENERAL', 'TRADE_BUYER', 'VIP', 'DELEGATE']).map(c => <option key={c} value={c}>{c}</option>)}
+                        {(activeEvent?.categories || ['GENERAL', 'FARMER', 'TRADE_BUYER', 'VIP', 'DELEGATE']).map(c => (
+                          <option key={c} value={c}>{CATEGORY_LABELS_I18N[c]?.[deskLang] || c.replace(/_/g, ' ')}</option>
+                        ))}
                       </select>
                     </div>
                   </div>
                   <label style={{ display: 'flex', gap: '8px', fontSize: '12px', cursor: 'pointer' }}>
                     <input type="checkbox" checked={assistedForm.consent_entry} onChange={e => setAssistedForm(p => ({ ...p, consent_entry: e.target.checked }))} />
-                    <span>[Required] Visitor informed of DPDP Notice &amp; consented to entry registration</span>
+                    <span>{deskLang === 'kn' ? '[ಕಡ್ಡಾಯ] ಸಂದರ್ಶಕರಿಗೆ DPDP ಸೂಚನೆ ತಿಳಿಸಲಾಗಿದೆ ಮತ್ತು ಪ್ರವೇಶ ನೋಂದಣಿಗೆ ಸಮ್ಮತಿಸಿದ್ದಾರೆ' : '[Required] Visitor informed of DPDP Notice & consented to entry registration'}</span>
                   </label>
                   <label style={{ display: 'flex', gap: '8px', fontSize: '12px', cursor: 'pointer' }}>
                     <input type="checkbox" checked={assistedForm.consent_exhibitor} onChange={e => setAssistedForm(p => ({ ...p, consent_exhibitor: e.target.checked }))} />
-                    <span>[Optional] Visitor opted in to exhibitor networking</span>
+                    <span>{deskLang === 'kn' ? '[ಐಚ್ಛಿಕ] ಪ್ರದರ್ಶಕರ ಸ್ಟಾಲ್ ಸಂಪರ್ಕ ಹಂಚಿಕೆಗೆ ಸಮ್ಮತಿ' : '[Optional] Visitor opted in to exhibitor networking'}</span>
                   </label>
-                  <button type="submit" className="btn-primary">Register &amp; Instant Check-In</button>
+                  <button type="submit" className="btn-primary">{tx(deskLang, 'assistedBtn')}</button>
                 </form>
               </div>
             </div>
 
             {/* Live Gate Feed */}
             <div style={{ background: 'var(--bg-card)', borderRadius: '16px', padding: '18px', border: '1px solid var(--border-color)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-                <h3 style={{ margin: 0, fontSize: '16px' }}>📡 Live Gate Activity Feed</h3>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', gap: '8px', flexWrap: 'wrap' }}>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '16px' }}>📡 Live Gate Activity Feed</h3>
+                  <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>Real-time verified entry &amp; group delegation check-in stream</div>
+                </div>
                 <button type="button" className="btn-secondary" style={{ fontSize: '12px' }} onClick={loadGateFeed}>↻ Refresh</button>
               </div>
               <div style={{ overflowX: 'auto' }}>
@@ -739,20 +885,30 @@ export function ExhibitionConsole({ onExitToCore }) {
                     </tr>
                   </thead>
                   <tbody>
-                    {recentEntries.map(r => (
-                      <tr key={r.id}>
-                        <td>{formatIstShort(r.scanned_at)}</td>
-                        <td><code>{r.express_code}</code></td>
-                        <td><strong>{r.name}</strong> <span style={{ color: 'var(--text-muted)', fontSize: '11px' }}>{r.company || r.mobile_masked}</span></td>
-                        <td><span className={`badge ${r.is_vip ? 'badge-pending' : 'badge-approved'}`}>{r.category}</span></td>
-                        <td>{r.counter_name} ({r.scan_type}{r.session_name ? `: ${r.session_name}` : ''})</td>
-                        <td>
-                          <span className={`badge ${r.flag_status === 'DUPLICATE_FLAGGED' ? 'badge-pending' : (r.flag_status === 'VIP_PRIORITY' ? 'badge-waiting' : 'badge-approved')}`}>
-                            {r.flag_status}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
+                    {recentEntries.map(r => {
+                      const catTheme = getCategoryPassTheme(r.category);
+                      return (
+                        <tr key={r.id}>
+                          <td style={{ whiteSpace: 'nowrap', color: 'var(--text-muted)', fontSize: '12px' }}>{formatIstShort(r.scanned_at)}</td>
+                          <td style={{ whiteSpace: 'nowrap' }}><code>{r.express_code}</code></td>
+                          <td>
+                            <strong>{r.name}</strong>{' '}
+                            <span style={{ color: 'var(--text-muted)', fontSize: '11.5px', marginLeft: '4px' }}>{r.company || r.mobile_masked}</span>
+                          </td>
+                          <td style={{ whiteSpace: 'nowrap' }}>
+                            <span className="badge" style={{ background: catTheme.badgeBg, color: catTheme.badgeText, border: `1px solid ${catTheme.ring}` }}>
+                              {String(r.category || '').replace(/_/g, ' ')}
+                            </span>
+                          </td>
+                          <td style={{ fontSize: '12.5px' }}>{r.counter_name} ({r.scan_type}{r.session_name ? `: ${r.session_name}` : ''})</td>
+                          <td style={{ whiteSpace: 'nowrap' }}>
+                            <span className={`badge ${r.flag_status === 'DUPLICATE_FLAGGED' ? 'badge-pending' : (r.flag_status === 'VIP_PRIORITY' ? 'badge-inside' : 'badge-approved')}`}>
+                              {String(r.flag_status || '').replace(/_/g, ' ')}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
                     {recentEntries.length === 0 && <tr><td colSpan={6} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>No gate scans recorded yet.</td></tr>}
                   </tbody>
                 </table>
@@ -818,7 +974,23 @@ export function ExhibitionConsole({ onExitToCore }) {
                             {gp.category} &bull; PA: {gp.coordinator_name || '-'} &bull; Slots: <strong>{gp.used_slots}/{gp.max_slots}</strong>
                           </div>
                         </div>
-                        <div style={{ display: 'flex', gap: '6px' }}>
+                        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                          <a
+                            href={buildGroupWhatsAppShareUrl({
+                              eventName: activeEvent?.name,
+                              groupName: gp.group_name,
+                              groupCode: gp.group_code,
+                              category: gp.category,
+                              maxSlots: gp.max_slots,
+                              groupUrl: gp.groupUrl
+                            })}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="btn-primary"
+                            style={{ padding: '4px 8px', fontSize: '11px', background: '#16a34a', textDecoration: 'none' }}
+                          >
+                            💬 WhatsApp
+                          </a>
                           <button type="button" className="btn-secondary" style={{ padding: '4px 8px', fontSize: '11px' }} onClick={() => navigator.clipboard?.writeText(gp.groupUrl)}>
                             🔗 PA Link
                           </button>
@@ -890,6 +1062,7 @@ export function ExhibitionConsole({ onExitToCore }) {
                   <BrandedQrCard
                     branding={exProfile.branding || { eventName: exProfile.event_name }}
                     qrSrc={exProfile.stallQr}
+                    category="EXHIBITOR"
                     badgeText="EXHIBITOR STALL CONNECT"
                     headline={exProfile.company_name}
                     subline={`Stall ${exProfile.stall_number || '-'} • Rep: ${exProfile.name}`}
@@ -904,6 +1077,8 @@ export function ExhibitionConsole({ onExitToCore }) {
                     onClick={() => downloadBrandedQrPng({
                       branding: exProfile?.branding || { eventName: exProfile?.event_name },
                       qrSrc: exProfile?.stallQr,
+                      category: 'EXHIBITOR',
+                      badgeText: 'EXHIBITOR STALL CONNECT',
                       headline: exProfile?.company_name,
                       subline: `Stall ${exProfile?.stall_number || '-'} • Scan to Share Contact with DPDP Consent`,
                       codeText: `STALL ${exProfile?.stall_number || ''}`,
@@ -1090,7 +1265,8 @@ export function ExhibitionConsole({ onExitToCore }) {
             {/* 3-Day Daily Footfall Breakdown */}
             <div style={{ background: 'var(--bg-card)', padding: '18px', borderRadius: '16px', border: '1px solid var(--border-color)' }}>
               <h3 style={{ margin: '0 0 10px', fontSize: '15px' }}>📅 Multi-Day Attendance Breakdown (3-Day Event Continuity)</h3>
-              <table className="data-table">
+              <div style={{ overflowX: 'auto' }}>
+                <table className="data-table">
                 <thead><tr><th>Event Date (IST)</th><th>Unique QR Visitors</th><th>Group QR Headcount</th><th>Total Verified Entries (incl. Re-entries)</th></tr></thead>
                 <tbody>
                   {(analytics.dailyFootfall || []).map(d => (
@@ -1106,6 +1282,7 @@ export function ExhibitionConsole({ onExitToCore }) {
                   )}
                 </tbody>
               </table>
+              </div>
             </div>
 
             {/* Multi-Source Footfall Reconciliation (QR vs DFMD vs CCTV/AI vs Wi-Fi) */}
@@ -1165,8 +1342,8 @@ export function ExhibitionConsole({ onExitToCore }) {
               </div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '18px' }}>
-              <div style={{ background: 'var(--bg-card)', padding: '18px', borderRadius: '16px', border: '1px solid var(--border-color)' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 320px), 1fr))', gap: '18px' }}>
+              <div style={{ background: 'var(--bg-card)', padding: '18px', borderRadius: '16px', border: '1px solid var(--border-color)', minWidth: 0 }}>
                 <h3 style={{ margin: '0 0 12px', fontSize: '15px' }}>Category Breakdown</h3>
                 {analytics.byCategory.map(c => (
                   <div key={c.category} style={{ marginBottom: '10px' }}>
@@ -1182,24 +1359,26 @@ export function ExhibitionConsole({ onExitToCore }) {
                 {analytics.byCategory.length === 0 && <p style={{ fontSize: '12px', color: 'var(--text-muted)' }}>No registrations yet.</p>}
               </div>
 
-              <div style={{ background: 'var(--bg-card)', padding: '18px', borderRadius: '16px', border: '1px solid var(--border-color)' }}>
+              <div style={{ background: 'var(--bg-card)', padding: '18px', borderRadius: '16px', border: '1px solid var(--border-color)', minWidth: 0 }}>
                 <h3 style={{ margin: '0 0 12px', fontSize: '15px' }}>Exhibitor Engagement (Lead Counts Only — DPDP Safe)</h3>
-                <table className="data-table">
-                  <thead>
-                    <tr><th>Company</th><th>Stall</th><th>Active Leads</th><th>Withdrawn</th></tr>
-                  </thead>
-                  <tbody>
-                    {analytics.exhibitorEngagement.map(ex => (
-                      <tr key={ex.id}>
-                        <td><strong>{ex.company_name || ex.name}</strong></td>
-                        <td>{ex.stall_number || '-'}</td>
-                        <td>{ex.active_leads || 0}</td>
-                        <td>{ex.withdrawn_leads || 0}</td>
-                      </tr>
-                    ))}
-                    {analytics.exhibitorEngagement.length === 0 && <tr><td colSpan={4} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>No exhibitors configured.</td></tr>}
-                  </tbody>
-                </table>
+                <div style={{ overflowX: 'auto' }}>
+                  <table className="data-table">
+                    <thead>
+                      <tr><th>Company</th><th>Stall</th><th>Active Leads</th><th>Withdrawn</th></tr>
+                    </thead>
+                    <tbody>
+                      {analytics.exhibitorEngagement.map(ex => (
+                        <tr key={ex.id}>
+                          <td><strong>{ex.company_name || ex.name}</strong></td>
+                          <td>{ex.stall_number || '-'}</td>
+                          <td>{ex.active_leads || 0}</td>
+                          <td>{ex.withdrawn_leads || 0}</td>
+                        </tr>
+                      ))}
+                      {analytics.exhibitorEngagement.length === 0 && <tr><td colSpan={4} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>No exhibitors configured.</td></tr>}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
 
@@ -1352,9 +1531,10 @@ export function ExhibitionConsole({ onExitToCore }) {
                     swagathamLogo: masterForm.swagatham_logo,
                     spandanaLogo: masterForm.spandana_logo
                   }}
+                  category="DELEGATE"
                   badgeText="LIVE BRANDING PREVIEW"
                   headline="Sample Visitor / Hoarding QR"
-                  subline="Top-Centre Event • Prominent First Circle • Bottom Swagatham & Spandana"
+                  subline="Top-Centre Event • Prominent First Circle • Bottom Swagatham & Blue Spandana"
                   codeText="FC-2027"
                 />
               </div>
@@ -1555,6 +1735,7 @@ export function ExhibitionConsole({ onExitToCore }) {
               {grievances.length === 0 ? (
                 <p style={{ margin: 0, fontSize: '12px', color: 'var(--text-muted)' }}>No DPDP grievances filed.</p>
               ) : (
+                <div style={{ overflowX: 'auto' }}>
                 <table className="data-table">
                   <thead><tr><th>Ref</th><th>Complainant</th><th>Category</th><th>Description</th><th>Status</th><th>Resolve</th></tr></thead>
                   <tbody>
@@ -1585,6 +1766,7 @@ export function ExhibitionConsole({ onExitToCore }) {
                     ))}
                   </tbody>
                 </table>
+                </div>
               )}
             </div>
 
@@ -1633,6 +1815,8 @@ export function ExhibitionConsole({ onExitToCore }) {
                   onClick={() => downloadBrandedQrPng({
                     branding: activeEvent?.branding || { eventName: activeEvent?.name, venue: activeEvent?.venue, startDate: activeEvent?.start_date, endDate: activeEvent?.end_date },
                     qrSrc: walkInStandeeQr,
+                    category: standeeModalMode === 'HOARDING' ? 'DELEGATE' : 'TRADE_BUYER',
+                    badgeText: standeeModalMode === 'HOARDING' ? 'SCAN TO PRE-REGISTER' : `WALK-IN EXPRESS • ${counterName}`,
                     headline: standeeModalMode === 'HOARDING' ? 'Scan to Register Online' : `Walk-In Express (${counterName})`,
                     subline: 'Paperless Entry • Valid All 3 Days (8, 9 & 10 Jan 2027)',
                     footerNote: 'No Physical Badges Needed • DPDP Compliant',
@@ -1655,6 +1839,7 @@ export function ExhibitionConsole({ onExitToCore }) {
             <BrandedQrCard
               branding={exProfile.branding || { eventName: exProfile.event_name }}
               qrSrc={exProfile.stallQr}
+              category="EXHIBITOR"
               badgeText="PAPERLESS BUSINESS CARD • REVERSE CONNECT"
               headline={exProfile.company_name}
               subline={`Stall ${exProfile.stall_number || '-'} • Scan to Share Contact with DPDP Consent`}
@@ -1669,6 +1854,8 @@ export function ExhibitionConsole({ onExitToCore }) {
                 onClick={() => downloadBrandedQrPng({
                   branding: exProfile.branding || { eventName: exProfile.event_name },
                   qrSrc: exProfile.stallQr,
+                  category: 'EXHIBITOR',
+                  badgeText: 'EXHIBITOR STALL CONNECT',
                   headline: exProfile.company_name,
                   subline: `Stall ${exProfile.stall_number || '-'} • Scan to Connect`,
                   codeText: `STALL ${exProfile.stall_number || ''}`,

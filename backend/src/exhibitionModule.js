@@ -92,7 +92,7 @@ function initExhibitionDb() {
       processor_name TEXT NOT NULL DEFAULT 'Spandana Innovative Technologies',
       organizer_logo TEXT DEFAULT '/exhibition/first-circle-logo.png',
       swagatham_logo TEXT DEFAULT '/logo.png',
-      spandana_logo TEXT DEFAULT '/exhibition/spandana-logo.png',
+      spandana_logo TEXT DEFAULT '/exhibition/spandana-logo-blue.png',
       banner_image TEXT DEFAULT '/exhibition/first-circle-expo-2027-banner.jpg',
       public_base_url TEXT,
       venue TEXT,
@@ -293,8 +293,8 @@ function initExhibitionDb() {
   try { exDb.exec("ALTER TABLE exhibition_events ADD COLUMN edition_label TEXT DEFAULT '5th Edition • Udyami Vokkaliga'"); } catch {}
   try { exDb.exec("ALTER TABLE exhibition_events ADD COLUMN organizer_logo TEXT DEFAULT '/exhibition/first-circle-logo.png'"); } catch {}
   try { exDb.exec("ALTER TABLE exhibition_events ADD COLUMN swagatham_logo TEXT DEFAULT '/logo.png'"); } catch {}
-  try { exDb.exec("ALTER TABLE exhibition_events ADD COLUMN spandana_logo TEXT DEFAULT '/exhibition/spandana-logo.png'"); } catch {}
-  try { exDb.exec("UPDATE exhibition_events SET spandana_logo='/exhibition/spandana-logo.png' WHERE spandana_logo='/exhibition/spandana-logo.svg' OR spandana_logo IS NULL"); } catch {}
+  try { exDb.exec("ALTER TABLE exhibition_events ADD COLUMN spandana_logo TEXT DEFAULT '/exhibition/spandana-logo-blue.png'"); } catch {}
+  try { exDb.exec("UPDATE exhibition_events SET spandana_logo='/exhibition/spandana-logo-blue.png' WHERE spandana_logo IN ('/exhibition/spandana-logo.svg', '/exhibition/spandana-logo.png') OR spandana_logo IS NULL"); } catch {}
   try { exDb.exec("ALTER TABLE exhibition_events ADD COLUMN banner_image TEXT DEFAULT '/exhibition/first-circle-expo-2027-banner.jpg'"); } catch {}
   try { exDb.exec("ALTER TABLE exhibition_events ADD COLUMN public_base_url TEXT"); } catch {}
 
@@ -343,7 +343,7 @@ function upgradeLegacySeededDefaults(exDb) {
             reentry_policy = 'ALLOW_MULTIPLE',
             organizer_logo = COALESCE(organizer_logo, '/exhibition/first-circle-logo.png'),
             swagatham_logo = COALESCE(swagatham_logo, '/logo.png'),
-            spandana_logo = COALESCE(spandana_logo, '/exhibition/spandana-logo.png'),
+            spandana_logo = '/exhibition/spandana-logo-blue.png',
             banner_image = COALESCE(banner_image, '/exhibition/first-circle-expo-2027-banner.jpg')
         WHERE id = ?
       `).run(ev.id);
@@ -371,7 +371,7 @@ function seedDemoExhibitionIfEmpty(exDb) {
     'Spandana Innovative Technologies',
     '/exhibition/first-circle-logo.png',
     '/logo.png',
-    '/exhibition/spandana-logo.png',
+    '/exhibition/spandana-logo-blue.png',
     '/exhibition/first-circle-expo-2027-banner.jpg',
     'Gate No. 4, Gayatri Grand & Gayatri Vriksha, Palace Grounds, Bengaluru',
     '2027-01-08',
@@ -379,7 +379,7 @@ function seedDemoExhibitionIfEmpty(exDb) {
     '2027-02-09',
     'DPO - First Circle & Spandana',
     'dpo@spandanatech.in',
-    JSON.stringify(['Inaugural Keynote', 'Main Exhibition Hall (144 Stalls)', 'Santhe Marketplace', 'Farmer & Agri Outreach']),
+    JSON.stringify(['Main Stage — Inauguration & Keynote', 'Main Stage — District & Sector Samavesha', 'Business Stage — MSME, Start-Ups & NRI Forum', 'Main Exhibition Hall (144 Stalls)', 'Farmers Market & Santhe Marketplace']),
     JSON.stringify(['GENERAL', 'FARMER', 'TRADE_BUYER', 'VIP', 'SPEAKER', 'MEDIA', 'DELEGATE'])
   );
   const eventId = Number(ev.lastInsertRowid);
@@ -491,7 +491,7 @@ export function mountExhibitionModule(app, { secret }) {
       processorName: ev.processor_name || 'Spandana Innovative Technologies',
       organizerLogo: ev.organizer_logo || '/exhibition/first-circle-logo.png',
       swagathamLogo: ev.swagatham_logo || '/logo.png',
-      spandanaLogo: ev.spandana_logo || '/exhibition/spandana-logo.png',
+      spandanaLogo: ev.spandana_logo || '/exhibition/spandana-logo-blue.png',
       bannerImage: ev.banner_image || '/exhibition/first-circle-expo-2027-banner.jpg',
       publicBaseUrl: ev.public_base_url || ''
     };
@@ -1792,7 +1792,7 @@ export function mountExhibitionModule(app, { secret }) {
       processor_name && String(processor_name).trim() ? String(processor_name).trim() : ev.processor_name,
       organizer_logo !== undefined ? (organizer_logo || '/exhibition/first-circle-logo.png') : ev.organizer_logo,
       swagatham_logo !== undefined ? (swagatham_logo || '/logo.png') : ev.swagatham_logo,
-      spandana_logo !== undefined ? (spandana_logo || '/exhibition/spandana-logo.png') : ev.spandana_logo,
+      spandana_logo !== undefined ? (spandana_logo || '/exhibition/spandana-logo-blue.png') : ev.spandana_logo,
       banner_image !== undefined ? banner_image : ev.banner_image,
       public_base_url !== undefined ? String(public_base_url || '').trim() : ev.public_base_url,
       ev.id

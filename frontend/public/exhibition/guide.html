@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Help &amp; User Guide (EN + ಕನ್ನಡ) — Swagatham First Circle Expo 2027</title>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&family=Noto+Sans+Kannada:wght@400;600;700;800&display=swap');
+
+    :root {
+      --teal: #0f766e;
+      --navy: #1e3a8a;
+      --indigo: #4f46e5;
+      --green: #059669;
+      --ink: #0f172a;
+      --muted: #475569;
+      --border: #cbd5e1;
+      --bg: #f1f5f9;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 0 0 36px;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: 'Plus Jakarta Sans', 'Noto Sans Kannada', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: #0f172a;
+      color: #fff;
+      padding: 10px 18px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      box-shadow: 0 4px 16px rgba(15, 23, 42, 0.25);
+    }
+
+    .mode-pills {
+      display: inline-flex;
+      background: rgba(255,255,255,0.12);
+      border-radius: 999px;
+      padding: 3px;
+      gap: 3px;
+    }
+    .mode-btn {
+      border: none;
+      background: transparent;
+      color: #cbd5e1;
+      padding: 6px 13px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .mode-btn.active {
+      background: #10b981;
+      color: #ffffff;
+    }
+
+    .top-actions {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .top-actions a, .top-actions button {
+      border-radius: 8px;
+      padding: 7px 12px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      text-decoration: none;
+      border: 1px solid rgba(255,255,255,0.25);
+      background: rgba(255,255,255,0.1);
+      color: #fff;
+    }
+    .top-actions button.print-btn {
+      background: #4f46e5;
+      border-color: #6366f1;
+    }
+
+    .container {
+      max-width: 1080px;
+      margin: 20px auto 0;
+      padding: 0 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .hero {
+      background: linear-gradient(135deg, #0f766e 0%, #1e3a8a 100%);
+      color: #fff;
+      border-radius: 18px;
+      padding: 20px 24px;
+      box-shadow: 0 12px 30px rgba(15, 23, 42, 0.14);
+    }
+    .hero-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .org-pill {
+      background: #fff;
+      border-radius: 12px;
+      padding: 6px 14px;
+      display: inline-flex;
+      align-items: center;
+    }
+    .org-pill img { height: 44px; object-fit: contain; }
+    .hero h1 { margin: 8px 0 4px; font-size: 22px; font-weight: 900; }
+    .hero p { margin: 0; font-size: 13px; color: #e2e8f0; }
+
+    .section-card {
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      overflow: hidden;
+      box-shadow: 0 6px 18px rgba(15, 23, 42, 0.05);
+      break-inside: avoid;
+    }
+    .section-head {
+      background: #f8fafc;
+      border-bottom: 1px solid #e2e8f0;
+      padding: 12px 18px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .section-head h2 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 800;
+      color: var(--navy);
+    }
+    .role-badge {
+      background: #e0e7ff;
+      color: #3730a3;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 800;
+    }
+
+    .bilingual-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0;
+    }
+    body.mode-en .bilingual-grid,
+    body.mode-kn .bilingual-grid {
+      grid-template-columns: 1fr;
+    }
+    body.mode-en .col-kn { display: none; }
+    body.mode-kn .col-en { display: none; }
+
+    .col-en, .col-kn {
+      padding: 16px 20px;
+    }
+    .col-en {
+      border-right: 1px dashed #cbd5e1;
+    }
+    body.mode-en .col-en { border-right: none; }
+
+    .lang-chip {
+      display: inline-block;
+      font-size: 10.5px;
+      font-weight: 800;
+      text-transform: uppercase;
+      padding: 2px 9px;
+      border-radius: 999px;
+      margin-bottom: 8px;
+    }
+    .chip-en { background: #dbeafe; color: #1e40af; }
+    .chip-kn { background: #dcfce7; color: #166534; }
+
+    ol.steps, ul.steps {
+      margin: 6px 0 0;
+      padding-left: 18px;
+      font-size: 13px;
+      line-height: 1.6;
+      color: #334155;
+    }
+    ol.steps li, ul.steps li { margin-bottom: 6px; }
+
+    .callout {
+      margin-top: 10px;
+      background: #f0fdf4;
+      border: 1px solid #bbf7d0;
+      border-radius: 10px;
+      padding: 9px 12px;
+      font-size: 12.5px;
+      color: #166534;
+    }
+    .callout.blue {
+      background: #eff6ff;
+      border-color: #bfdbfe;
+      color: #1e40af;
+    }
+
+    .color-legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 8px;
+    }
+    .color-pill {
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 800;
+      color: #fff;
+    }
+
+    .footer-card {
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 12px 22px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .footer-card img.sw { height: 42px; object-fit: contain; }
+    .footer-card img.sp { height: 46px; object-fit: contain; }
+
+    @media (max-width: 780px) {
+      .bilingual-grid { grid-template-columns: 1fr; }
+      .col-en { border-right: none; border-bottom: 1px dashed #cbd5e1; }
+    }
+    @media print {
+      body { background: #fff; padding: 0; }
+      .topbar { display: none; }
+      .container { max-width: 100%; margin: 0; padding: 0; }
+    }
+  </style>
+</head>
+<body class="mode-both">
+  <header class="topbar">
+    <div style="font-size:13px; font-weight:800;">
+      📖 Swagatham Help &amp; User Guide &bull; ಸಹಾಯ ಮತ್ತು ಬಳಕೆದಾರರ ಮಾರ್ಗದರ್ಶಿ
+    </div>
+    <div class="mode-pills">
+      <button type="button" class="mode-btn active" onclick="setMode('both', this)">EN + ಕನ್ನಡ (Both)</button>
+      <button type="button" class="mode-btn" onclick="setMode('en', this)">English Only</button>
+      <button type="button" class="mode-btn" onclick="setMode('kn', this)">ಕನ್ನಡ ಮಾತ್ರ</button>
+    </div>
+    <div class="top-actions">
+      <a href="/?exhibition=first-circle-expo-2027">🎟️ Registration</a>
+      <a href="/?exhibitionPortal=1">🏛️ Staff / Exhibitor Portal</a>
+      <button type="button" class="print-btn" onclick="window.print()">🖨️ Print / PDF</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <div class="hero-top">
+        <div class="org-pill">
+          <img src="/exhibition/first-circle-logo.png" alt="First Circle" />
+        </div>
+        <div style="font-size:12px; font-weight:700; color:#fde68a;">
+          8, 9 &amp; 10 Jan 2027 &bull; Gate No. 4, Gayatri Grand &amp; Gayatri Vriksha, Palace Grounds, Bengaluru
+        </div>
+      </div>
+      <h1>First Circle Udyami Vokkaliga Expo 2027 — Complete User Guide</h1>
+      <p>ಬೆಳೆಯೋಣ ಬನ್ನಿ ಬೆಳೆಸೋಣ &bull; Step-by-step instructions in English &amp; ಕನ್ನಡ for Visitors, Volunteers, VIP Escorts &amp; Exhibitors (Helpline: +91 63663 59991 / 79969 90500)</p>
+    </section>
+
+    <!-- SECTION 1: PRE-REGISTRATION & BILINGUAL TOGGLE -->
+    <section class="section-card">
+      <div class="section-head">
+        <h2>1. Online Pre-Registration &amp; Kannada Toggle &bull; ಆನ್‌ಲೈನ್ ನೋಂದಣಿ ಮತ್ತು ಕನ್ನಡ ಆಯ್ಕೆ</h2>
+        <span class="role-badge">For Visitors / ಸಂದರ್ಶಕರಿಗೆ</span>
+      </div>
+      <div class="bilingual-grid">
+        <div class="col-en">
+          <span class="lang-chip chip-en">English</span>
+          <ol class="steps">
+            <li>Scan any Expo Hoarding QR or open the Registration Link.</li>
+            <li>Tap <strong>EN | ಕನ್ನಡ</strong> in the top-right header anytime to switch the entire form and pass between English and Kannada.</li>
+            <li>Enter your <strong>Full Name</strong>, <strong>10-digit Mobile</strong>, Category (Visitor, Farmer, Trade Buyer, Delegate, Speaker, Media), and optional Company.</li>
+            <li>Review the clear privacy notice, tick the required entry consent box, and tap <strong>Generate My Paperless Smart Pass</strong>.</li>
+            <li>Tap <strong>📅 Official Expo 2027 Stage Schedule &amp; Helpline</strong> anytime to view Main Stage &amp; Business Stage timings.</li>
+          </ol>
+        </div>
+        <div class="col-kn">
+          <span class="lang-chip chip-kn">ಕನ್ನಡ</span>
+          <ol class="steps">
+            <li>ಪ್ರದರ್ಶನದ ಬ್ಯಾನರ್ QR ಸ್ಕ್ಯಾನ್ ಮಾಡಿ ಅಥವಾ ನೋಂದಣಿ ಲಿಂಕ್ ತೆರೆಯಿರಿ.</li>
+            <li>ಮೇಲ್ಭಾಗದಲ್ಲಿರುವ <strong>EN | ಕನ್ನಡ</strong> ಬಟನ್ ಒತ್ತುವ ಮೂಲಕ ಇಡೀ ಪುಟವನ್ನು ಕನ್ನಡ ಅಥವಾ ಇಂಗ್ಲಿಷ್‌ಗೆ ಬದಲಾಯಿಸಿ.</li>
+            <li>ನಿಮ್ಮ <strong>ಪೂರ್ಣ ಹೆಸರು</strong>, <strong>10 ಅಂಕಿಯ ಮೊಬೈಲ್ ಸಂಖ್ಯೆ</strong>, ವರ್ಗ (ಸಂದರ್ಶಕರು, ರೈತರು, ವ್ಯಾಪಾರ ಖರೀದಿದಾರ, ಪ್ರತಿನಿಧಿ, ಭಾಷಣಕಾರ, ಮಾಧ್ಯಮ) ಮತ್ತು ಐಚ್ಛಿಕ ಸಂಸ್ಥೆ ನಮೂದಿಸಿ.</li>
+            <li>ಕಡ್ಡಾಯ ಪ್ರವೇಶ ಸಮ್ಮತಿ ಬಾಕ್ಸ್ ಆಯ್ಕೆ ಮಾಡಿ <strong>ನನ್ನ ಡಿಜಿಟಲ್ ಸ್ಮಾರ್ಟ್ ಪಾಸ್ ಪಡೆಯಿರಿ</strong> ಒತ್ತಿರಿ.</li>
+            <li>ಮೈನ್ ಸ್ಟೇಜ್ ಮತ್ತು ಬಿಸಿನೆಸ್ ಸ್ಟೇಜ್ ವೇಳಾಪಟ್ಟಿಗಾಗಿ ಕೆಳಗಿರುವ <strong>📅 ಎಕ್ಸ್‌ಪೋ 2027 ಕಾರ್ಯಕ್ರಮ ಪಟ್ಟಿ</strong> ತೆರೆಯಿರಿ.</li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 2: VOICE-FILL WALK-IN -->
+    <section class="section-card">
+      <div class="section-head">
+        <h2>2. 🎙️ Hands-Free Voice-Fill for Walk-Ins &bull; ಧ್ವನಿ-ಆಧಾರಿತ ವಾಕ್-ಇನ್ ನೋಂದಣಿ</h2>
+        <span class="role-badge">Walk-Ins &amp; Volunteers / ವಾಕ್-ಇನ್ &amp; ಸ್ವಯಂಸೇವಕರಿಗೆ</span>
+      </div>
+      <div class="bilingual-grid">
+        <div class="col-en">
+          <span class="lang-chip chip-en">English</span>
+          <ol class="steps">
+            <li>On the Walk-In screen or Assisted Desk, tap <strong>🎤 Speak All Details</strong> (works in Chrome / Edge / Android Chrome).</li>
+            <li>Speak naturally in one sentence—name, 10-digit mobile number, company, and category:</li>
+          </ol>
+          <div class="callout">
+            <strong>Example to speak:</strong><br/>
+            "Ramesh Gowda 9845012345 from Kaveri Agro farmer"
+          </div>
+          <ul class="steps" style="margin-top:8px;">
+            <li>Swagatham automatically extracts Name, Mobile, Company &amp; Category into the boxes!</li>
+            <li>Or tap the small <strong>🎤</strong> mic button beside any single field (Name, Mobile, or Company) to dictate just that field.</li>
+          </ul>
+        </div>
+        <div class="col-kn">
+          <span class="lang-chip chip-kn">ಕನ್ನಡ</span>
+          <ol class="steps">
+            <li>ವಾಕ್-ಇನ್ ಪುಟ ಅಥವಾ ಸಹಾಯ ಕೇಂದ್ರದಲ್ಲಿ <strong>ಕನ್ನಡ</strong> ಆಯ್ಕೆ ಮಾಡಿ, <strong>🎤 ಮಾತನಾಡಿ ವಿವರ ತುಂಬಿ</strong> ಬಟನ್ ಒತ್ತಿರಿ.</li>
+            <li>ಒಂದೇ ವಾಕ್ಯದಲ್ಲಿ ನಿಮ್ಮ ಹೆಸರು, 10 ಅಂಕಿಯ ಮೊಬೈಲ್ ಸಂಖ್ಯೆ, ಸಂಸ್ಥೆ ಮತ್ತು ವರ್ಗವನ್ನು ಸ್ಪಷ್ಟವಾಗಿ ಹೇಳಿ:</li>
+          </ol>
+          <div class="callout">
+            <strong>ಹೇಳುವ ವಿಧಾನ (ಉದಾಹರಣೆ):</strong><br/>
+            "ರಮೇಶ್ ಗೌಡ 9845012345 ಕಾವೇರಿ ಅಗ್ರೋ ರೈತ"
+          </div>
+          <ul class="steps" style="margin-top:8px;">
+            <li>ಸಿಸ್ಟಮ್ ತಕ್ಷಣವೇ ಹೆಸರು, ಮೊಬೈಲ್ ಸಂಖ್ಯೆ, ಸಂಸ್ಥೆ ಮತ್ತು ವರ್ಗವನ್ನು ಸ್ವಯಂಚಾಲಿತವಾಗಿ ತುಂಬುತ್ತದೆ!</li>
+            <li>ಅಥವಾ ಹೆಸರು, ಮೊಬೈಲ್ ಅಥವಾ ಕಂಪನಿ ಪಕ್ಕದಲ್ಲಿರುವ ಚಿಕ್ಕ <strong>🎤</strong> ಬಟನ್ ಒತ್ತಿ ಒಂದೊಂದೇ ವಿವರ ಹೇಳಬಹುದು.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 3: SMART PASS, COLORED PNG & 1-TAP WHATSAPP SHARE -->
+    <section class="section-card">
+      <div class="section-head">
+        <h2>3. Smart Pass: Colored PNG Download &amp; 💬 1-Tap WhatsApp &bull; ಬಣ್ಣದ ಪಾಸ್ PNG ಮತ್ತು WhatsApp ಹಂಚಿಕೆ</h2>
+        <span class="role-badge">All Pass Holders / ಪಾಸ್ ಹೊಂದಿರುವವರಿಗೆ</span>
+      </div>
+      <div class="bilingual-grid">
+        <div class="col-en">
+          <span class="lang-chip chip-en">English</span>
+          <ol class="steps">
+            <li>Show your mobile QR or 6-character <strong>Express Code</strong> (e.g. <code>FC-7808</code>) at Gate 4—works across all 3 days (8–10 Jan) even if venue Wi-Fi drops.</li>
+            <li>Tap <strong>⬇️ Save Colored Pass PNG</strong> to save your pass image to Photos. Each visitor category keeps its distinct color band &amp; badge:</li>
+          </ol>
+          <div class="color-legend">
+            <span class="color-pill" style="background:#4f46e5;">Visitor</span>
+            <span class="color-pill" style="background:#15803d;">Farmer</span>
+            <span class="color-pill" style="background:#059669;">Trade Buyer</span>
+            <span class="color-pill" style="background:#6d28d9;">Speaker</span>
+            <span class="color-pill" style="background:#be185d;">Media</span>
+            <span class="color-pill" style="background:#1d4ed8;">Delegate</span>
+            <span class="color-pill" style="background:#d97706;">VIP / Group</span>
+          </div>
+          <ul class="steps" style="margin-top:8px;">
+            <li>Tap <strong>💬 WhatsApp Pass</strong> to send your pass link, Express Code &amp; Share PIN in 1 tap to yourself or your team.</li>
+          </ul>
+        </div>
+        <div class="col-kn">
+          <span class="lang-chip chip-kn">ಕನ್ನಡ</span>
+          <ol class="steps">
+            <li>ಗೇಟ್ ನಂ. 4 ರಲ್ಲಿ ನಿಮ್ಮ ಮೊಬೈಲ್ QR ಅಥವಾ <strong>ಎಕ್ಸ್‌ಪ್ರೆಸ್ ಕೋಡ್</strong> (ಉದಾ. <code>FC-7808</code>) ತೋರಿಸಿ. ಒಂದೇ ಪಾಸ್ ಎಲ್ಲಾ 3 ದಿನಗಳೂ (ಜನವರಿ 8–10) ಕೆಲಸ ಮಾಡುತ್ತದೆ.</li>
+            <li><strong>⬇️ ಬಣ್ಣದ ಪಾಸ್ PNG ಉಳಿಸಿ</strong> ಒತ್ತಿ ನಿಮ್ಮ ಫೋನ್‌ನಲ್ಲಿ ಪಾಸ್ ಚಿತ್ರವನ್ನು ಸೇವ್ ಮಾಡಿ. ಪ್ರತಿಯೊಂದು ವರ್ಗಕ್ಕೂ ಪ್ರತ್ಯೇಕ ಬಣ್ಣದ ಪಾಸ್ ಸಿಗುತ್ತದೆ (ರೈತರಿಗೆ ಹಸಿರು, ವಿಐಪಿಗಳಿಗೆ ಚಿನ್ನದ ಬಣ್ಣ, ಭಾಷಣಕಾರರಿಗೆ ನೇರಳೆ ಇತ್ಯಾದಿ).</li>
+            <li><strong>💬 WhatsApp ಹಂಚಿಕೆ</strong> ಬಟನ್ ಒತ್ತಿ ಒಂದೇ ಟ್ಯಾಪ್‌ನಲ್ಲಿ ನಿಮ್ಮ ಪಾಸ್ ಲಿಂಕ್ ಮತ್ತು ಕೋಡ್ ಅನ್ನು WhatsApp ಮೂಲಕ ಕಳುಹಿಸಬಹುದು ಅಥವಾ ಸೇವ್ ಮಾಡಿಕೊಳ್ಳಬಹುದು.</li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 4: GATE VOLUNTEERS & VIP GROUP DESK -->
+    <section class="section-card">
+      <div class="section-head">
+        <h2>4. Gate Volunteers, Assisted Desk &amp; VIP Group Passes &bull; ಸ್ವಯಂಸೇವಕರು ಮತ್ತು ವಿಐಪಿ ಗೇಟ್</h2>
+        <span class="role-badge">Gate Staff &amp; VIP Escorts / ಗೇಟ್ ಸಿಬ್ಬಂದಿ</span>
+      </div>
+      <div class="bilingual-grid">
+        <div class="col-en">
+          <span class="lang-chip chip-en">English</span>
+          <ol class="steps">
+            <li>Sign in at <strong>Staff Portal</strong> (<code>/?exhibitionPortal=1</code>) as Volunteer or VIP Handler.</li>
+            <li><strong>Validate Entry:</strong> Open Camera Scanner, scan with USB 2D scanner, or type <code>FC-XXXX</code> / 10-digit mobile.</li>
+            <li><strong>Phone Battery Dead?</strong> Type the <strong>Last 4 Mobile Digits</strong> in Quick Lookup and click Check In.</li>
+            <li><strong>Assisted Desk + 1-Tap WhatsApp:</strong> Register visitors without smartphones using <strong>🎙️ Voice-Fill</strong>, then click <strong>💬 1-Tap WhatsApp Pass</strong> to immediately send their pass to their mobile!</li>
+            <li><strong>VIP / Busload Group QR (30–40 Slots):</strong> Select <strong>Group Slot Increment</strong> (<code>+1</code>, <code>+5</code>, <code>+10</code>, <code>+20</code>, <code>+40</code>) before scanning a Group QR (`GRP-XXXX`).</li>
+          </ol>
+        </div>
+        <div class="col-kn">
+          <span class="lang-chip chip-kn">ಕನ್ನಡ</span>
+          <ol class="steps">
+            <li>ಸ್ಟಾಫ್ ಪೋರ್ಟಲ್ (<code>/?exhibitionPortal=1</code>) ನಲ್ಲಿ ಸ್ವಯಂಸೇವಕರು ಅಥವಾ ವಿಐಪಿ ಹ್ಯಾಂಡ್ಲರ್ ಆಗಿ ಲಾಗಿನ್ ಆಗಿ.</li>
+            <li><strong>ಪ್ರವೇಶ ದೃಢೀಕರಣ:</strong> ಕ್ಯಾಮೆರಾ ಸ್ಕ್ಯಾನರ್ ತೆರೆಯಿರಿ ಅಥವಾ <code>FC-XXXX</code> ಕೋಡ್ / ಮೊಬೈಲ್ ಸಂಖ್ಯೆ ನಮೂದಿಸಿ <strong>Validate</strong> ಒತ್ತಿರಿ.</li>
+            <li><strong>ಫೋನ್ ಬ್ಯಾಟರಿ ಖಾಲಿಯಾಗಿದ್ದರೆ:</strong> ತ್ವರಿತ ಹುಡುಕಾಟದಲ್ಲಿ ಮೊಬೈಲ್ ಸಂಖ್ಯೆಯ <strong>ಕೊನೆಯ 4 ಅಂಕೆಗಳನ್ನು</strong> ಟೈಪ್ ಮಾಡಿ ಚೆಕ್-ಇನ್ ಮಾಡಿ.</li>
+            <li><strong>ಸಹಾಯ ಕೇಂದ್ರ + WhatsApp:</strong> ಸ್ಮಾರ್ಟ್‌ಫೋನ್ ಇಲ್ಲದವರಿಗೆ <strong>🎙️ ಧ್ವನಿ-ತುಂಬುವಿಕೆ</strong> ಬಳಸಿ ನೋಂದಣಿ ಮಾಡಿ, ನಂತರ <strong>💬 1-ಟ್ಯಾಪ್ WhatsApp ಪಾಸ್</strong> ಒತ್ತಿ ಅವರ ನಂಬರ್‌ಗೆ ಪಾಸ್ ಕಳುಹಿಸಿ!</li>
+            <li><strong>ವಿಐಪಿ / ಬಸ್ ಗುಂಪಿನ ಪಾಸ್ (30–40 ಜನರು):</strong> ಗ್ರೂಪ್ QR ಸ್ಕ್ಯಾನ್ ಮಾಡುವ ಮೊದಲು <code>+1</code>, <code>+5</code>, <code>+10</code>, <code>+20</code> ಅಥವಾ <code>+40</code> ಆಯ್ಕೆ ಮಾಡಿ.</li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 5: EXHIBITOR STALLS & PRIVACY RIGHTS -->
+    <section class="section-card">
+      <div class="section-head">
+        <h2>5. Exhibitor Stall Leads (144 + Santhe) &amp; Privacy Rights &bull; ಮಳಿಗೆ ಸಂಪರ್ಕ ಮತ್ತು ಗೌಪ್ಯತೆ ಹಕ್ಕುಗಳು</h2>
+        <span class="role-badge">Exhibitors &amp; Visitors / ಪ್ರದರ್ಶಕರಿಗೆ</span>
+      </div>
+      <div class="bilingual-grid">
+        <div class="col-en">
+          <span class="lang-chip chip-en">English</span>
+          <ul class="steps">
+            <li><strong>Booth Reverse-Connect QR:</strong> Exhibitors display their colored Stall QR on their booth screen/tablet (tap <em>Booth Full-Screen QR</em>). Visitors scan it and choose which fields to share.</li>
+            <li><strong>PIN-Verified Visitor Scan:</strong> Or Exhibitors ask for the visitor's <strong>4-digit Stall Share PIN</strong> from their pass, enter it, and scan their pass QR. Each stall only sees its own consented leads &amp; can export CSV.</li>
+            <li><strong>Visitor Self-Service Privacy (DPDP Act 2023):</strong> Inside their pass under <strong>🛡️ My DPDP Rights</strong>, visitors can edit details, revoke any specific stall's access, submit a DPO query, or permanently erase their data.</li>
+          </ul>
+        </div>
+        <div class="col-kn">
+          <span class="lang-chip chip-kn">ಕನ್ನಡ</span>
+          <ul class="steps">
+            <li><strong>ಸ್ಟಾಲ್ QR ಪ್ರದರ್ಶನ:</strong> ಪ್ರದರ್ಶಕರು ತಮ್ಮ ಮಳಿಗೆಯ ಟ್ಯಾಬ್ಲೆಟ್ ಅಥವಾ ಪರದೆಯಲ್ಲಿ <em>Booth Full-Screen QR</em> ಪ್ರದರ್ಶಿಸಬಹುದು. ಸಂದರ್ಶಕರು ಅದನ್ನು ಸ್ಕ್ಯಾನ್ ಮಾಡಿ ತಮ್ಮ ವಿವರ ಹಂಚಿಕೊಳ್ಳುತ್ತಾರೆ.</li>
+            <li><strong>4-ಅಂಕಿಯ ಪಿನ್ ದೃಢೀಕರಣ:</strong> ಪ್ರದರ್ಶಕರು ಸಂದರ್ಶಕರ ಪಾಸ್‌ನಲ್ಲಿರುವ <strong>4-ಅಂಕಿಯ ಶೇರ್ ಪಿನ್</strong> ಪಡೆದು ಸ್ಕ್ಯಾನ್ ಮಾಡಬಹುದು. ಪ್ರತಿ ಮಳಿಗೆಗೆ ತಮ್ಮದೇ ಗ್ರಾಹಕರ ಪಟ್ಟಿ (CSV ಡೌನ್‌ಲೋಡ್ ಸಹಿತ) ಪ್ರತ್ಯೇಕವಾಗಿ ಸಿಗುತ್ತದೆ.</li>
+            <li><strong>ಸಂದರ್ಶಕರ ಗೌಪ್ಯತೆ ನಿಯಂತ್ರಣ:</strong> ಸಂದರ್ಶಕರು ತಮ್ಮ ಪಾಸ್‌ನಲ್ಲಿರುವ <strong>🛡️ ನನ್ನ DPDP ಹಕ್ಕುಗಳು</strong> ಟ್ಯಾಬ್‌ನಲ್ಲಿ ವಿವರಗಳನ್ನು ತಿದ್ದುಪಡಿ ಮಾಡಬಹುದು, ಯಾವುದೇ ಮಳಿಗೆಯ ಅನುಮತಿ ಹಿಂಪಡೆಯಬಹುದು ಅಥವಾ ಡೇಟಾ ಅಳಿಸಬಹುದು.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <footer class="footer-card">
+      <img class="sw" src="/logo.png" alt="Swagatham" />
+      <div style="text-align:center; font-size:11px; font-weight:700; color:#64748b;">
+        POWERED BY &bull; FIRST CIRCLE UDYAMI VOKKALIGA EXPO 2027
+      </div>
+      <img class="sp" src="/exhibition/spandana-logo-blue.png" alt="Spandana Innovative Technologies" />
+    </footer>
+  </main>
+
+  <script>
+    function setMode(mode, btn) {
+      document.body.classList.remove('mode-both', 'mode-en', 'mode-kn');
+      document.body.classList.add('mode-' + mode);
+      document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
+      if (btn) btn.classList.add('active');
+    }
+  </script>
+</body>
+</html>

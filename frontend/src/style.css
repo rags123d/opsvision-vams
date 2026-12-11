@@ -759,14 +759,15 @@ body {
 /* ==================== FORMS & INPUTS ==================== */
 .form-grid {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 20px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
 }
 
 .form-group {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
 }
 
 .form-group.full-width {
@@ -785,9 +786,13 @@ body {
 }
 
 .form-control {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   font-family: inherit;
   font-size: 14px;
-  padding: 11px 14px;
+  padding: 10px 13px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-color);
   background: var(--bg-card);
@@ -937,6 +942,62 @@ body {
   background-color: var(--bg-hover);
 }
 
+/* Unified Clean Data Tables (Exhibition & Dashboards) */
+.data-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  text-align: left;
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--bg-card);
+  font-variant-numeric: tabular-nums;
+}
+
+.data-table thead th {
+  background: var(--table-header-bg);
+  padding: 11px 14px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.55px;
+  border-bottom: 1px solid var(--border-color);
+  white-space: nowrap;
+}
+
+.data-table tbody td {
+  padding: 11px 14px;
+  font-size: 13px;
+  color: var(--text-main);
+  border-bottom: 1px solid var(--border-color);
+  vertical-align: middle;
+}
+
+.data-table tbody tr:nth-child(even) td {
+  background-color: rgba(248, 250, 252, 0.55);
+}
+
+.data-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.data-table tbody tr:hover td {
+  background-color: var(--bg-hover);
+}
+
+.data-table code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  background: var(--bg-card-subtle);
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  white-space: nowrap;
+}
+
 /* Badges */
 .badge {
   display: inline-flex;
@@ -951,9 +1012,10 @@ body {
 }
 
 .badge-pending {
-  background: var(--warning-light);
-  color: hsl(355, 89%, 55%);
-  border: 1px solid var(--warning-border);
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #fde68a;
+  white-space: nowrap;
 }
 
 .badge-approved {
@@ -1736,9 +1798,11 @@ body {
     transform: translateY(-250px) scale(0.3);
     opacity: 0;
   }
+
   20% {
     opacity: 1;
   }
+
   100% {
     transform: translateY(0) scale(1);
     opacity: 1;
@@ -1751,9 +1815,11 @@ body {
     transform: translateX(350px) scale(1.6);
     opacity: 0;
   }
+
   20% {
     opacity: 1;
   }
+
   100% {
     transform: translateX(0) scale(1);
     opacity: 1;
@@ -1766,9 +1832,11 @@ body {
     transform: translateX(-350px) scale(1.6);
     opacity: 0;
   }
+
   20% {
     opacity: 1;
   }
+
   100% {
     transform: translateX(0) scale(1);
     opacity: 1;
@@ -1781,9 +1849,11 @@ body {
     transform: translateY(250px) scale(1.6);
     opacity: 0;
   }
+
   20% {
     opacity: 1;
   }
+
   100% {
     transform: translateY(0) scale(1);
     opacity: 1;
@@ -1796,8 +1866,9 @@ body {
     transform: scale(1);
     opacity: 1;
   }
+
   100% {
     transform: scale(1.8);
     opacity: 0;
   }
-}
+}
