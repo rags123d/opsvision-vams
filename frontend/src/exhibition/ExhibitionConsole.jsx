@@ -11,10 +11,9 @@ import {
   saveExSession
 } from './exhibitionApi.js';
 import { QrScannerBox } from './QrScanner.jsx';
-import { BrandedQrCard, downloadBrandedQrPng, getCategoryPassTheme } from './BrandedQrCard.jsx';
+import { BrandedQrCard, downloadBrandedQrPng, getCategoryPassTheme, shareColoredPassOnWhatsApp } from './BrandedQrCard.jsx';
 import {
   buildGroupWhatsAppShareUrl,
-  buildWhatsAppPassShareUrl,
   CATEGORY_LABELS_I18N,
   tx,
   useVoiceFill
@@ -178,6 +177,12 @@ export function ExhibitionConsole({ onExitToCore }) {
     public_base_url: ''
   });
   const [masterMsg, setMasterMsg] = useState('');
+
+  // Public Pre-Registration QR Generator Modal State
+  const [preRegModalOpen, setPreRegModalOpen] = useState(false);
+  const [preRegBaseUrl, setPreRegBaseUrl] = useState('');
+  const [preRegQrSrc, setPreRegQrSrc] = useState('');
+  const [preRegCopied, setPreRegCopied] = useState(false);
 
   // Create Event / User Forms
   const [newEventForm, setNewEventForm] = useState({
@@ -395,11 +400,28 @@ export function ExhibitionConsole({ onExitToCore }) {
     } catch {}
   };
 
+  const generatePreRegQr = async (baseInput) => {
+    if (!activeEvent) return;
+    const cleanBase = String(baseInput || activeEvent.public_base_url || window.location.origin).trim().replace(/\/+$/, '');
+    setPreRegBaseUrl(cleanBase);
+    const fullUrl = `${cleanBase}/?exhibition=${encodeURIComponent(activeEvent.slug)}`;
+    const res = await exApi(`/public/qr?text=${encodeURIComponent(fullUrl)}`);
+    setPreRegQrSrc(res.qr);
+  };
+
+  const openPreRegQrModal = async (customBase = '') => {
+    if (!activeEvent) return;
+    setPreRegCopied(false);
+    setPreRegModalOpen(true);
+    await generatePreRegQr(customBase || activeEvent.public_base_url || window.location.origin);
+  };
+
   const openStandeeQr = async (mode) => {
     if (!activeEvent) return;
+    const base = String(activeEvent.public_base_url || window.location.origin).trim().replace(/\/+$/, '');
     const url = mode === 'HOARDING'
-      ? `${window.location.origin}/?exhibition=${encodeURIComponent(activeEvent.slug)}`
-      : `${window.location.origin}/?exhibition=${encodeURIComponent(activeEvent.slug)}&walkin=1&counter=${encodeURIComponent(counterName)}`;
+      ? `${base}/?exhibition=${encodeURIComponent(activeEvent.slug)}`
+      : `${base}/?exhibition=${encodeURIComponent(activeEvent.slug)}&walkin=1&counter=${encodeURIComponent(counterName)}`;
     const res = await exApi(`/public/qr?text=${encodeURIComponent(url)}`);
     setWalkInStandeeQr(res.qr);
     setStandeeModalMode(mode);
@@ -536,15 +558,25 @@ export function ExhibitionConsole({ onExitToCore }) {
             </select>
           )}
           {activeEvent && (
-            <a
-              href={`/?exhibition=${encodeURIComponent(activeEvent.slug)}`}
-              target="_blank"
-              rel="noreferrer"
-              className="btn-secondary"
-              style={{ fontSize: '12px', textDecoration: 'none' }}
-            >
-              🔗 Public Reg Link
-            </a>
+            <>
+              <a
+                href={`/?exhibition=${encodeURIComponent(activeEvent.slug)}`}
+                target="_blank"
+                rel="noreferrer"
+                className="btn-secondary"
+                style={{ fontSize: '12px', textDecoration: 'none' }}
+              >
+                🔗 Public Reg Link
+              </a>
+              <button
+                type="button"
+                className="btn-secondary"
+                style={{ fontSize: '12px' }}
+                onClick={() => openPreRegQrModal()}
+              >
+                📲 Pre-Reg QR
+              </button>
+            </>
           )}
           <a
             href="/exhibition/guide.html"
@@ -772,27 +804,41 @@ export function ExhibitionConsole({ onExitToCore }) {
                     <div>{assistedMsg}</div>
                     {assistedResult && (
                       <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '8px' }}>
-                        <a
-                          href={buildWhatsAppPassShareUrl({
-                            mobile: assistedResult.mobile,
-                            eventName: activeEvent?.name,
-                            venue: activeEvent?.venue,
-                            startDate: activeEvent?.start_date,
-                            endDate: activeEvent?.end_date,
-                            visitorName: assistedResult.name,
-                            category: assistedResult.category,
-                            expressCode: assistedResult.expressCode,
-                            sharePin: assistedResult.sharePin,
-                            passUrl: assistedResult.passUrl,
-                            lang: deskLang
-                          })}
-                          target="_blank"
-                          rel="noreferrer"
+                        <button
+                          type="button"
                           className="btn-primary"
-                          style={{ padding: '5px 12px', fontSize: '11.5px', background: '#16a34a', textDecoration: 'none' }}
+                          style={{ padding: '5px 12px', fontSize: '11.5px', background: '#16a34a' }}
+                          onClick={async () => {
+                            try {
+                              const passData = await exApi(`/public/pass/${encodeURIComponent(assistedResult.passToken)}`);
+                              const catTheme = getCategoryPassTheme(assistedResult.category);
+                              const res = await shareColoredPassOnWhatsApp({
+                                mobile: assistedResult.mobile,
+                                visitorName: assistedResult.name,
+                                category: assistedResult.category,
+                                expressCode: assistedResult.expressCode,
+                                sharePin: assistedResult.sharePin,
+                                lang: deskLang,
+                                branding: passData?.event?.branding || activeEvent?.branding || { eventName: activeEvent?.name },
+                                qrSrc: passData?.qr,
+                                badgeText: catTheme.label,
+                                theme: catTheme,
+                                headline: assistedResult.name,
+                                subline: catTheme.label,
+                                codeText: `${assistedResult.expressCode}  |  PIN: ${assistedResult.sharePin}`,
+                                footerNote: '',
+                                filename: `Swagatham-Pass-${assistedResult.category}-${assistedResult.expressCode}.png`
+                              });
+                              if (res?.status === 'DESKTOP_FALLBACK') {
+                                setAssistedMsg(prev => `${prev} • Colored Pass PNG ${res.copiedImage ? 'copied (Ctrl+V in WhatsApp) & ' : ''}downloaded!`);
+                              }
+                            } catch (e2) {
+                              setAssistedMsg('Error sharing pass: ' + e2.message);
+                            }
+                          }}
                         >
                           {tx(deskLang, 'assistedWhatsappBtn')} ({assistedResult.mobile})
-                        </a>
+                        </button>
                         <button
                           type="button"
                           className="btn-secondary"
@@ -1475,7 +1521,12 @@ export function ExhibitionConsole({ onExitToCore }) {
                 </div>
                 <div className="form-group">
                   <label className="form-label">Public Base URL (Optional override for QR Links)</label>
-                  <input disabled={!isSuperAdmin} className="form-control" placeholder="e.g. https://expo.firstcircle.in (blank = current host)" value={masterForm.public_base_url} onChange={e => setMasterForm(p => ({ ...p, public_base_url: e.target.value }))} />
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                    <input disabled={!isSuperAdmin} className="form-control" style={{ flex: 1, minWidth: '210px' }} placeholder="e.g. https://expo.firstcircle.in (blank = current host)" value={masterForm.public_base_url} onChange={e => setMasterForm(p => ({ ...p, public_base_url: e.target.value }))} />
+                    <button type="button" className="btn-secondary" style={{ fontSize: '12px', whiteSpace: 'nowrap' }} onClick={() => openPreRegQrModal(masterForm.public_base_url)}>
+                      📲 Create Pre-Reg QR
+                    </button>
+                  </div>
                 </div>
 
                 <div className="form-group">
@@ -1510,9 +1561,20 @@ export function ExhibitionConsole({ onExitToCore }) {
                   </div>
                 </div>
 
-                {isSuperAdmin && (
-                  <button type="submit" className="btn-primary">💾 Save Exhibition Master Data</button>
-                )}
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  {isSuperAdmin && (
+                    <button type="submit" className="btn-primary">💾 Save Exhibition Master Data</button>
+                  )}
+                  <a
+                    href="/exhibition/pass-designer.html"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="btn-secondary"
+                    style={{ textDecoration: 'none', fontSize: '12px' }}
+                  >
+                    🎨 Watermark Studio (Drag &amp; Resize)
+                  </a>
+                </div>
               </form>
             </div>
 
@@ -1865,6 +1927,113 @@ export function ExhibitionConsole({ onExitToCore }) {
                 ⬇️ Download PNG
               </button>
               <button type="button" className="btn-primary" style={{ flex: 1 }} onClick={() => setFullScreenStallQr(false)}>Exit Full Screen</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Production Public Pre-Registration Link & Branded QR Generator Modal */}
+      {preRegModalOpen && activeEvent && (
+        <div className="modal-overlay" onClick={() => setPreRegModalOpen(false)}>
+          <div className="pass-card" style={{ maxWidth: '500px', padding: '18px', maxHeight: '92vh', overflowY: 'auto' }} onClick={e => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+              <h3 style={{ margin: 0, fontSize: '15px' }}>📲 Shareable Pre-Registration Link &amp; QR</h3>
+              <button type="button" className="btn-secondary" style={{ padding: '4px 10px', fontSize: '12px' }} onClick={() => setPreRegModalOpen(false)}>✕</button>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '12px', background: 'var(--bg-card-subtle)', padding: '10px 12px', borderRadius: '10px', border: '1px solid var(--border-color)' }}>
+              <label className="form-label" style={{ margin: 0, fontSize: '12px' }}>Production Domain / Base URL (for QR)</label>
+              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                <input
+                  className="form-control"
+                  style={{ flex: 1, minWidth: '200px', fontSize: '12.5px' }}
+                  placeholder="https://expo.firstcircle.in"
+                  value={preRegBaseUrl}
+                  onChange={e => setPreRegBaseUrl(e.target.value)}
+                />
+                <button type="button" className="btn-primary" style={{ fontSize: '12px', padding: '6px 12px' }} onClick={() => generatePreRegQr(preRegBaseUrl)}>
+                  🔄 Generate QR
+                </button>
+              </div>
+              <div style={{ fontSize: '11.5px', wordBreak: 'break-all', color: '#0f766e', fontWeight: 700 }}>
+                Link: {`${String(preRegBaseUrl || window.location.origin).trim().replace(/\/+$/, '')}/?exhibition=${activeEvent.slug}`}
+              </div>
+              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ fontSize: '11.5px', padding: '4px 10px' }}
+                  onClick={() => {
+                    const url = `${String(preRegBaseUrl || window.location.origin).trim().replace(/\/+$/, '')}/?exhibition=${activeEvent.slug}`;
+                    navigator.clipboard?.writeText(url);
+                    setPreRegCopied(true);
+                    setTimeout(() => setPreRegCopied(false), 2000);
+                  }}
+                >
+                  {preRegCopied ? '✅ Link Copied!' : '🔗 Copy Pre-Reg URL'}
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ fontSize: '11.5px', padding: '4px 10px' }}
+                  onClick={() => generatePreRegQr(window.location.origin)}
+                >
+                  🌐 Use Current Host
+                </button>
+                {isSuperAdmin && (
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ fontSize: '11.5px', padding: '4px 10px' }}
+                    onClick={async () => {
+                      const clean = String(preRegBaseUrl || '').trim().replace(/\/+$/, '');
+                      await exApi(`/admin/master-data/${activeEvent.id}`, {
+                        method: 'PUT',
+                        body: JSON.stringify({ ...masterForm, public_base_url: clean })
+                      });
+                      setMasterForm(p => ({ ...p, public_base_url: clean }));
+                      setAdminMsg(`Saved Public Base URL: ${clean || '(auto host)'}`);
+                      loadInitialData();
+                    }}
+                  >
+                    💾 Save as Event URL
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {preRegQrSrc && (
+              <BrandedQrCard
+                branding={activeEvent?.branding || { eventName: activeEvent?.name, venue: activeEvent?.venue, startDate: activeEvent?.start_date, endDate: activeEvent?.end_date }}
+                qrSrc={preRegQrSrc}
+                category="DELEGATE"
+                badgeText="SCAN TO PRE-REGISTER ONLINE"
+                headline={activeEvent?.name}
+                subline="Register in 15 Seconds • Get Instant Digital Smart Pass"
+              />
+            )}
+
+            <div style={{ display: 'flex', gap: '8px', marginTop: '12px' }}>
+              {preRegQrSrc && (
+                <button
+                  type="button"
+                  className="btn-primary"
+                  style={{ flex: 1 }}
+                  onClick={() => downloadBrandedQrPng({
+                    branding: activeEvent?.branding || { eventName: activeEvent?.name, venue: activeEvent?.venue, startDate: activeEvent?.start_date, endDate: activeEvent?.end_date },
+                    qrSrc: preRegQrSrc,
+                    category: 'DELEGATE',
+                    badgeText: 'SCAN TO PRE-REGISTER ONLINE',
+                    headline: activeEvent?.name || 'First Circle Expo 2027',
+                    subline: 'Scan to Pre-Register • Instant Digital Smart Pass',
+                    footerNote: `${activeEvent?.venue || ''} • ${activeEvent?.start_date || ''} to ${activeEvent?.end_date || ''}`,
+                    filename: `${activeEvent.slug}-prereg-qr.png`
+                  })}
+                >
+                  ⬇️ Download Pre-Reg QR (PNG)
+                </button>
+              )}
+              <button type="button" className="btn-secondary" style={{ flex: 1 }} onClick={() => setPreRegModalOpen(false)}>Close</button>
             </div>
           </div>
         </div>

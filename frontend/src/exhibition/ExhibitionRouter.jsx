@@ -42,7 +42,7 @@ export function getExhibitionRouteMatch() {
 export function ExhibitionRouteView({ route }) {
   const goHome = () => { window.location.href = '/'; };
   if (route.type === 'PASS') {
-    return <DigitalSmartPassView passToken={route.passToken} onBackHome={() => { window.location.href = '/?exhibitionPortal=1'; }} />;
+    return <DigitalSmartPassView passToken={route.passToken} />;
   }
   if (route.type === 'GROUP_PASS') {
     return <GroupSmartPassView groupToken={route.groupToken} onBackHome={() => { window.location.href = '/?exhibitionPortal=1'; }} />;

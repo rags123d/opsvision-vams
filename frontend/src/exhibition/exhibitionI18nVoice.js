@@ -72,51 +72,55 @@ export const EXHIBITION_TEXT = {
   en: {
     langName: 'English',
     slogan: "Come Let's Grow, Let's Help Grow",
-    welcomeTag: 'Hearty Welcome to All • Entry Registration',
+    welcomeTag: 'Entry Registration',
     venueDefault: 'Gate No. 4, Gayatri Grand & Gayatri Vriksha, Palace Grounds, Bengaluru',
-    datesDefault: '8, 9 & 10 January 2027',
-    portalHome: '← Portal Home',
-    walkInSubtitle: '⚡ Express Paperless Walk-In',
-    preRegSubtitle: '5th Edition • Udyami Vokkaliga • Paperless Smart Pass',
-    loadingEvent: 'Loading exhibition details...',
-    voiceBarTitle: 'Voice-Fill Walk-In (Hands-Free)',
     voiceBarHint: 'Tap & speak naturally: e.g. "Ramesh Gowda 9845012345 from Kaveri Agro"',
-    voiceListenBtn: '🎤 Speak All Details',
-    voiceStopBtn: '⏹ Stop Listening',
-    voiceListening: 'Listening... Speak Name, 10-digit Mobile & Company',
-    voiceNotSupported: 'Voice dictation needs Chrome / Edge / Android Chrome microphone permission.',
-    voiceParsedOk: 'Filled from voice! Please check Name & Mobile before submitting.',
+    datesDefault: '8–10 Jan 2027',
+    portalHome: '← Home',
+    walkInSubtitle: '⚡ Express Walk-In',
+    preRegSubtitle: '5th Edition • Paperless Smart Pass',
+    loadingEvent: 'Loading exhibition...',
+    voiceBarTitle: 'Voice-Fill (Indian EN / ಕನ್ನಡ)',
+    voiceListenBtn: '🎤 Speak All',
+    voiceStopBtn: '⏹ Stop',
+    voiceListening: 'Listening... Speak Name & 10-digit Mobile',
+    voiceNotSupported: 'Voice input requires Chrome / Edge microphone permission.',
+    voiceParsedOk: 'Filled from voice! Verify Name & Mobile.',
     fullName: 'Full Name',
-    fullNamePh: 'Your full name (or tap 🎤)',
+    fullNamePh: 'Full name (or tap 🎤)',
     mobileLabel: 'Mobile Number (10 digits)',
     mobilePh: '9876543210',
-    emailLabel: 'Email Address (Optional)',
+    emailLabel: 'Email (Optional)',
     emailPh: 'name@company.com',
-    categoryLabel: 'Visitor Category',
+    categoryLabel: 'Category',
     companyLabel: 'Company / Organization',
-    companyPh: 'Optional (e.g. Agro / Tech / Business)',
-    designationLabel: 'Designation / Role',
-    designationPh: 'Optional',
-    addOptionalBtn: '+ Add Optional Details (Category / Company / Email)',
-    consentHeader: 'Explicit Consent Preferences (DPDP Act Section 6 — Unbundled & Optional Beyond Entry)',
-    consentEntryPre: '[Required] Event Registration & Paperless Entry:',
-    consentEntryBody: 'I consent to {org} processing my name, mobile, and category to issue a digital entry pass and record venue entry.',
-    consentExhibitorPre: '[Optional] Exhibitor Networking & Stall Lead Sharing:',
-    consentExhibitorBody: 'Allow me to share my contact details with exhibitors when I confirm via my 4-digit Pass Share PIN or scan a Stall QR.',
-    consentUpdatesPre: '[Optional] Post-Event Updates:',
-    consentUpdatesBody: 'Receive future exhibition invitations from {org}.',
-    submitGenerating: 'Generating Paperless Smart Pass...',
-    submitWalkIn: '⚡ Register & Flash Entry Pass Now',
-    submitPreReg: '🎟️ Generate My Paperless Smart Pass',
-    consentError: 'Please check the mandatory DPDP consent box for Event Registration & Paperless Entry.',
-    dpdpTitle: 'DPDP Act (2023) Privacy Notice',
-    dpdpShow: 'Read Full Notice',
-    dpdpHide: 'Hide Details',
-    dpdpFiduciary: 'Data Fiduciary:',
+    companyPh: 'Company / Agro / Business',
+    designationLabel: 'Designation',
+    designationPh: 'Role / Title',
+    addOptionalBtn: '+ Optional: Category / Company / Email',
+    consentHeader: 'Terms, DPDP Notice & Consent Preferences',
+    consentCompactPrefix: 'I agree to the',
+    consentTermsLink: 'Terms & DPDP Privacy Policy',
+    consentCompactSuffix: 'for paperless entry pass.',
+    consentPrefsLink: 'Manage Optional Sharing',
+    consentEntryPre: '[Required] Entry Registration:',
+    consentEntryBody: 'I consent to {org} using my name, mobile & category to issue a digital pass and log gate entry.',
+    consentExhibitorPre: '[Optional] Exhibitor Stall Sharing:',
+    consentExhibitorBody: 'Allow sharing my contact details with stalls via my 4-digit PIN or Stall QR scan.',
+    consentUpdatesPre: '[Optional] Future Expo Updates:',
+    consentUpdatesBody: 'Receive upcoming event invitations from {org}.',
+    submitGenerating: 'Generating Pass...',
+    submitWalkIn: '⚡ Register & Get Entry Pass',
+    submitPreReg: '🎟️ Generate Smart Pass',
+    consentError: 'Please check the Terms & DPDP Privacy consent box to continue.',
+    dpdpTitle: 'DPDP Privacy Policy',
+    dpdpShow: 'Terms & Preferences',
+    dpdpHide: 'Close',
+    dpdpFiduciary: 'Fiduciary:',
     dpdpProcessor: 'Processor:',
     dpdpRetention: 'Retention:',
     dpdpDays: 'days',
-    scheduleBtn: '📅 Official Expo 2027 Stage Schedule & Helpline',
+    scheduleBtn: '📅 Expo 2027 Stage Schedule & Helpline',
     tabPass: '🎟️ Smart Pass',
     tabPrivacy: '🛡️ My DPDP Rights',
     tabGrievance: '📩 Privacy Help',
@@ -159,50 +163,54 @@ export const EXHIBITION_TEXT = {
   kn: {
     langName: 'ಕನ್ನಡ',
     slogan: 'ಬೆಳೆಯೋಣ ಬನ್ನಿ ಬೆಳೆಸೋಣ',
-    welcomeTag: 'ತಮ್ಮೆಲ್ಲರಿಗೂ ಹೃತ್ಪೂರ್ವಕ ಸ್ವಾಗತ • ಪ್ರವೇಶ ನೋಂದಣಿ',
-    venueDefault: 'ಗೇಟ್ ಸಂಖ್ಯೆ 4, ಗಾಯತ್ರಿ ಗ್ರ್ಯಾಂಡ್ ಮತ್ತು ಗಾಯತ್ರಿ ವೃಕ್ಷ, ಅರಮನೆ ಮೈದಾನ, ಬೆಂಗಳೂರು',
-    datesDefault: '8, 9 ಮತ್ತು 10 ಜನವರಿ 2027',
+    welcomeTag: 'ಪ್ರವೇಶ ನೋಂದಣಿ',
+    venueDefault: 'ಗೇಟ್ 4, ಗಾಯತ್ರಿ ಗ್ರ್ಯಾಂಡ್ & ವೃಕ್ಷ, ಅರಮನೆ ಮೈದಾನ, ಬೆಂಗಳೂರು',
+    datesDefault: '8–10 ಜನವರಿ 2027',
     portalHome: '← ಮುಖಪುಟ',
-    walkInSubtitle: '⚡ ವೇಗದ ಕಾಗದರಹಿತ ವಾಕ್-ಇನ್ ನೋಂದಣಿ',
-    preRegSubtitle: '5ನೇ ಆವೃತ್ತಿ • ಉದ್ಯಮಿ ಒಕ್ಕಲಿಗ • ಡಿಜಿಟಲ್ ಸ್ಮಾರ್ಟ್ ಪಾಸ್',
-    loadingEvent: 'ಪ್ರದರ್ಶನದ ವಿವರಗಳನ್ನು ಲೋಡ್ ಮಾಡಲಾಗುತ್ತಿದೆ...',
-    voiceBarTitle: 'ಧ್ವನಿ-ಆಧಾರಿತ ನೋಂದಣಿ (Voice-Fill)',
-    voiceBarHint: 'ಮೈಕ್ ಒತ್ತಿ ಮಾತನಾಡಿ: ಉದಾ. "ರಮೇಶ್ ಗೌಡ 9845012345 ಕಾವೇರಿ ಅಗ್ರೋ"',
-    voiceListenBtn: '🎤 ಮಾತನಾಡಿ ವಿವರ ತುಂಬಿ',
+    walkInSubtitle: '⚡ ವೇಗದ ವಾಕ್-ಇನ್',
+    preRegSubtitle: '5ನೇ ಆವೃತ್ತಿ • ಸ್ಮಾರ್ಟ್ ಪಾಸ್',
+    loadingEvent: 'ಲೋಡ್ ಆಗುತ್ತಿದೆ...',
+    voiceBarTitle: 'ಧ್ವನಿ ನೋಂದಣಿ (EN-IN / ಕನ್ನಡ)',
+    voiceBarHint: 'ಹೇಳಿ: "ಅರ್ಪಿತಾ 9994501234" (ಡಬಲ್ / ಟ್ರಿಪಲ್ ಅಂಕೆ ಬೆಂಬಲ)',
+    voiceListenBtn: '🎤 ಮಾತನಾಡಿ',
     voiceStopBtn: '⏹ ನಿಲ್ಲಿಸಿ',
-    voiceListening: 'ಕೇಳಿಸಿಕೊಳ್ಳಲಾಗುತ್ತಿದೆ... ಹೆಸರು, 10 ಅಂಕಿಯ ಮೊಬೈಲ್ ಮತ್ತು ಸಂಸ್ಥೆ ಹೇಳಿ',
-    voiceNotSupported: 'ಧ್ವನಿ ಸೌಲಭ್ಯಕ್ಕೆ Chrome / Edge ಬ್ರೌಸರ್ ಮತ್ತು ಮೈಕ್ ಅನುಮತಿ ಅಗತ್ಯವಿದೆ.',
-    voiceParsedOk: 'ಧ್ವನಿಯಿಂದ ವಿವರಗಳನ್ನು ತುಂಬಲಾಗಿದೆ! ದಯವಿಟ್ಟು ಹೆಸರು ಮತ್ತು ಮೊಬೈಲ್ ಪರಿಶೀಲಿಸಿ.',
+    voiceListening: 'ಕೇಳಿಸಿಕೊಳ್ಳುತ್ತಿದೆ... ಹೆಸರು & 10 ಅಂಕಿಯ ಮೊಬೈಲ್ ಹೇಳಿ',
+    voiceNotSupported: 'ಧ್ವನಿ ಸೌಲಭ್ಯಕ್ಕೆ Chrome / Edge ಮೈಕ್ ಅನುಮತಿ ಬೇಕು.',
+    voiceParsedOk: 'ಧ್ವನಿಯಿಂದ ತುಂಬಲಾಗಿದೆ! ಹೆಸರು ಮತ್ತು ಮೊಬೈಲ್ ಪರಿಶೀಲಿಸಿ.',
     fullName: 'ಪೂರ್ಣ ಹೆಸರು',
-    fullNamePh: 'ನಿಮ್ಮ ಪೂರ್ಣ ಹೆಸರು (ಅಥವಾ 🎤 ಒತ್ತಿ)',
+    fullNamePh: 'ನಿಮ್ಮ ಹೆಸರು (ಅಥವಾ 🎤 ಒತ್ತಿ)',
     mobileLabel: 'ಮೊಬೈಲ್ ಸಂಖ್ಯೆ (10 ಅಂಕೆಗಳು)',
     mobilePh: '9876543210',
-    emailLabel: 'ಇಮೇಲ್ ವಿಳಾಸ (ಐಚ್ಛಿಕ)',
+    emailLabel: 'ಇಮೇಲ್ (ಐಚ್ಛಿಕ)',
     emailPh: 'name@company.com',
-    categoryLabel: 'ಸಂದರ್ಶಕರ ವರ್ಗ',
-    companyLabel: 'ಸಂಸ್ಥೆ / ಕಂಪನಿ ಹೆಸರು',
-    companyPh: 'ಐಚ್ಛಿಕ (ಉದಾ. ಕೃಷಿ / ಉದ್ಯಮ)',
-    designationLabel: 'ಹುದ್ದೆ / ಪಾತ್ರ',
-    designationPh: 'ಐಚ್ಛಿಕ',
-    addOptionalBtn: '+ ಹೆಚ್ಚುವರಿ ವಿವರ ಸೇರಿಸಿ (ವರ್ಗ / ಸಂಸ್ಥೆ / ಇಮೇಲ್)',
-    consentHeader: 'ಸ್ಪಷ್ಟ ಸಮ್ಮತಿ ಆದ್ಯತೆಗಳು (DPDP ಕಾಯ್ದೆ 2023 — ವಿಭಾಗ 6)',
-    consentEntryPre: '[ಕಡ್ಡಾಯ] ನೋಂದಣಿ ಮತ್ತು ಕಾಗದರಹಿತ ಪ್ರವೇಶ:',
-    consentEntryBody: 'ಡಿಜಿಟಲ್ ಪ್ರವೇಶ ಪಾಸ್ ನೀಡಲು ಮತ್ತು ಪ್ರವೇಶ ದಾಖಲಿಸಲು {org} ನನ್ನ ಹೆಸರು, ಮೊಬೈಲ್ ಮತ್ತು ವರ್ಗವನ್ನು ಬಳಸಲು ನಾನು ಸಮ್ಮತಿಸುತ್ತೇನೆ.',
-    consentExhibitorPre: '[ಐಚ್ಛಿಕ] ಪ್ರದರ್ಶಕರ ಸ್ಟಾಲ್ ಸಂಪರ್ಕ ಹಂಚಿಕೆ:',
-    consentExhibitorBody: 'ನನ್ನ 4-ಅಂಕಿಯ ಪಿನ್ ಅಥವಾ ಸ್ಟಾಲ್ QR ಸ್ಕ್ಯಾನ್ ಮೂಲಕ ನಾನು ಅನುಮತಿಸಿದಾಗ ಮಾತ್ರ ಪ್ರದರ್ಶಕರೊಂದಿಗೆ ಸಂಪರ್ಕ ಹಂಚಿಕೊಳ್ಳಿ.',
-    consentUpdatesPre: '[ಐಚ್ಛಿಕ] ಮುಂದಿನ ಕಾರ್ಯಕ್ರಮಗಳ ಮಾಹಿತಿ:',
-    consentUpdatesBody: '{org} ಆಯೋಜಿಸುವ ಮುಂದಿನ ಪ್ರದರ್ಶನಗಳ ಆಹ್ವಾನಗಳನ್ನು ಪಡೆಯಿರಿ.',
-    submitGenerating: 'ಡಿಜಿಟಲ್ ಸ್ಮಾರ್ಟ್ ಪಾಸ್ ತಯಾರಾಗುತ್ತಿದೆ...',
-    submitWalkIn: '⚡ ಈಗಲೇ ನೋಂದಾಯಿಸಿ & ಪ್ರವೇಶ ಪಾಸ್ ಪಡೆಯಿರಿ',
-    submitPreReg: '🎟️ ನನ್ನ ಡಿಜಿಟಲ್ ಸ್ಮಾರ್ಟ್ ಪಾಸ್ ಪಡೆಯಿರಿ',
-    consentError: 'ದಯವಿಟ್ಟು ಕಡ್ಡಾಯ DPDP ಪ್ರವೇಶ ಸಮ್ಮತಿ ಬಾಕ್ಸ್ ಅನ್ನು ಆಯ್ಕೆ ಮಾಡಿ.',
-    dpdpTitle: 'DPDP ಕಾಯ್ದೆ (2023) ಗೌಪ್ಯತಾ ಸೂಚನೆ',
-    dpdpShow: 'ಪೂರ್ಣ ವಿವರ ಓದಿ',
-    dpdpHide: 'ವಿಷಯ ಮುಚ್ಚಿ',
-    dpdpFiduciary: 'ಡೇಟಾ ನಿಯಂತ್ರಕರು:',
-    dpdpProcessor: 'ತಂತ್ರಜ್ಞಾನ ಸಂಸ್ಥೆ:',
-    dpdpRetention: 'ಡೇಟಾ ಉಳಿಕೆ:',
-    dpdpDays: 'ದಿನಗಳು',
+    categoryLabel: 'ವರ್ಗ',
+    companyLabel: 'ಸಂಸ್ಥೆ / ಕಂಪನಿ',
+    companyPh: 'ಕಂಪನಿ / ಕೃಷಿ / ಉದ್ಯಮ',
+    designationLabel: 'ಹುದ್ದೆ',
+    designationPh: 'ಹುದ್ದೆ',
+    addOptionalBtn: '+ ಐಚ್ಛಿಕ ವಿವರ: ವರ್ಗ / ಸಂಸ್ಥೆ / ಇಮೇಲ್',
+    consentHeader: 'ನಿಯಮಗಳು, DPDP ಸೂಚನೆ ಮತ್ತು ಸಮ್ಮತಿ ಆಯ್ಕೆಗಳು',
+    consentCompactPrefix: 'ನಾನು ಒಪ್ಪುತ್ತೇನೆ:',
+    consentTermsLink: 'ನಿಯಮಗಳು & DPDP ಗೌಪ್ಯತೆ ನೀತಿ',
+    consentCompactSuffix: '(ಡಿಜಿಟಲ್ ಪ್ರವೇಶ ಪಾಸ್‌ಗಾಗಿ)',
+    consentPrefsLink: 'ಐಚ್ಛಿಕ ಹಂಚಿಕೆ ಆಯ್ಕೆಗಳು',
+    consentEntryPre: '[ಕಡ್ಡಾಯ] ಪ್ರವೇಶ ನೋಂದಣಿ:',
+    consentEntryBody: 'ಪಾಸ್ ನೀಡಲು ಮತ್ತು ಪ್ರವೇಶ ದಾಖಲಿಸಲು {org} ನನ್ನ ಹೆಸರು, ಮೊಬೈಲ್ & ವರ್ಗ ಬಳಸಲು ಸಮ್ಮತಿಸುತ್ತೇನೆ.',
+    consentExhibitorPre: '[ಐಚ್ಛಿಕ] ಸ್ಟಾಲ್ ಸಂಪರ್ಕ ಹಂಚಿಕೆ:',
+    consentExhibitorBody: 'ನನ್ನ 4-ಅಂಕಿಯ ಪಿನ್ ಅಥವಾ ಸ್ಟಾಲ್ QR ಮೂಲಕ ಅನುಮತಿಸಿದಾಗ ಪ್ರದರ್ಶಕರೊಂದಿಗೆ ಸಂಪರ್ಕ ಹಂಚಿಕೊಳ್ಳಿ.',
+    consentUpdatesPre: '[ಐಚ್ಛಿಕ] ಮುಂದಿನ ಆಹ್ವಾನಗಳು:',
+    consentUpdatesBody: '{org} ಮುಂದಿನ ಪ್ರದರ್ಶನಗಳ ಮಾಹಿತಿಯನ್ನು ಪಡೆಯಿರಿ.',
+    submitGenerating: 'ಪಾಸ್ ತಯಾರಾಗುತ್ತಿದೆ...',
+    submitWalkIn: '⚡ ನೋಂದಾಯಿಸಿ & ಪಾಸ್ ಪಡೆಯಿರಿ',
+    submitPreReg: '🎟️ ಸ್ಮಾರ್ಟ್ ಪಾಸ್ ಪಡೆಯಿರಿ',
+    consentError: 'ಮುಂದುವರಿಯಲು ನಿಯಮಗಳು & DPDP ಸಮ್ಮತಿ ಬಾಕ್ಸ್ ಆಯ್ಕೆ ಮಾಡಿ.',
+    dpdpTitle: 'DPDP ಗೌಪ್ಯತಾ ನೀತಿ',
+    dpdpShow: 'ನಿಯಮಗಳು & ಆಯ್ಕೆಗಳು',
+    dpdpHide: 'ಮುಚ್ಚಿ',
+    dpdpFiduciary: 'ನಿಯಂತ್ರಕರು:',
+    dpdpProcessor: 'ತಂತ್ರಜ್ಞಾನ:',
+    dpdpRetention: 'ಉಳಿಕೆ:',
+    dpdpDays: 'ದಿನ',
     scheduleBtn: '📅 ಎಕ್ಸ್‌ಪೋ 2027 ಕಾರ್ಯಕ್ರಮ ಪಟ್ಟಿ & ಸಹಾಯವಾಣಿ',
     tabPass: '🎟️ ಸ್ಮಾರ್ಟ್ ಪಾಸ್',
     tabPrivacy: '🛡️ ನನ್ನ DPDP ಹಕ್ಕುಗಳು',
@@ -254,43 +262,150 @@ export function tx(lang, key, vars = {}) {
   return str;
 }
 
-const DIGIT_WORDS = {
-  zero: '0', oh: '0', o: '0',
-  one: '1', two: '2', to: '2', too: '2',
-  three: '3', four: '4', for: '4', five: '5',
-  six: '6', seven: '7', eight: '8', nine: '9',
-  'ಸೊನ್ನೆ': '0', 'ಶೂನ್ಯ': '0', 'ಒಂದು': '1', 'ಎರಡು': '2', 'ಮೂರು': '3',
-  'ನಾಲ್ಕು': '4', 'ಐದು': '5', 'ಆರು': '6', 'ಏಳು': '7', 'ಎಂಟು': '8', 'ಒಂಬತ್ತು': '9'
+const SINGLE_DIGIT_WORDS = {
+  zero: '0', oh: '0', o: '0', naught: '0', nought: '0', nil: '0', ziro: '0',
+  one: '1', won: '1', wan: '1',
+  two: '2', to: '2', too: '2', tu: '2',
+  three: '3', tree: '3', free: '3', sri: '3',
+  four: '4', for: '4', fore: '4', phor: '4',
+  five: '5', fife: '5', phive: '5',
+  six: '6', sicks: '6', sex: '6', siks: '6',
+  seven: '7', savan: '7',
+  eight: '8', ate: '8', ait: '8',
+  nine: '9', nain: '9', niner: '9', nayn: '9',
+  // Transliterated / Spoken English digits in Kannada
+  'ಜೀರೋ': '0', 'ಜಿರೋ': '0', 'ಸೊನ್ನೆ': '0', 'ಶೂನ್ಯ': '0',
+  'ಒನ್': '1', 'ಒಂದು': '1',
+  'ಟು': '2', 'ಟೂ': '2', 'ಎರಡು': '2',
+  'ತ್ರೀ': '3', 'ಮೂರು': '3',
+  'ಫೋರ್': '4', 'ನಾಲ್ಕು': '4',
+  'ಫೈವ್': '5', 'ಐದು': '5',
+  'ಸಿಕ್ಸ್': '6', 'ಆರು': '6',
+  'ಸೆವೆನ್': '7', 'ಏಳು': '7',
+  'ಎಯ್ಟ್': '8', 'ಏಟ್': '8', 'ಎಂಟು': '8',
+  'ನೈನ್': '9', 'ಒಂಬತ್ತು': '9'
+};
+
+const MULTI_DIGIT_WORDS = {
+  ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15,
+  sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19,
+  twenty: 20, thirty: 30, forty: 40, fourty: 40, fifty: 50,
+  sixty: 60, seventy: 70, eighty: 80, ninety: 90,
+  'ಹತ್ತು': 10, 'ಇಪ್ಪತ್ತು': 20, 'ಮೂವತ್ತು': 30, 'ನಲವತ್ತು': 40,
+  'ಐವತ್ತು': 50, 'ಅರವತ್ತು': 60, 'ಎಪ್ಪತ್ತು': 70, 'ಎಂಬತ್ತು': 80, 'ತೊಂಬತ್ತು': 90
+};
+
+const REPEAT_WORDS = {
+  double: 2, dubal: 2, dabal: 2, duble: 2, 'ಡಬಲ್': 2, 'ದಬಲ್': 2,
+  triple: 3, treble: 3, tripl: 3, tripple: 3, 'ಟ್ರಿಪಲ್': 3, 'ತ್ರಿಪಲ್': 3,
+  quad: 4, quadruple: 4
+};
+
+// South Indian / Karnataka phonetic canonicalizations for frequent Web Speech EN-IN under-aspiration
+export const INDIAN_NAME_NORMALIZATION = {
+  arpita: 'Arpitha', kavita: 'Kavitha', anita: 'Anitha', sunita: 'Sunitha',
+  savita: 'Savitha', lalita: 'Lalitha', mamata: 'Mamatha', sujata: 'Sujatha',
+  sangeeta: 'Sangeetha', geeta: 'Geetha', neeta: 'Neetha', vanita: 'Vanitha',
+  harshita: 'Harshitha', likita: 'Likitha', nikhita: 'Nikhitha', rakshita: 'Rakshitha',
+  swati: 'Swathi', shruti: 'Shruthi', preeti: 'Preethi', kriti: 'Krithi',
+  deepti: 'Deepthi', kirti: 'Keerthi', keerti: 'Keerthi', jyoti: 'Jyothi',
+  kartik: 'Karthik', bharat: 'Bharath', sharat: 'Sharath', prashant: 'Prashanth',
+  sushant: 'Sushanth', santosh: 'Santhosh', hemant: 'Hemanth', revant: 'Revanth',
+  yashwant: 'Yeshwanth', yeshwant: 'Yeshwanth', vasant: 'Vasanth',
+  siddarth: 'Siddhartha', siddhart: 'Siddhartha', manjunat: 'Manjunath',
+  basavaraj: 'Basavaraj', gauda: 'Gowda', gowder: 'Gowda', shetti: 'Shetty',
+  murti: 'Murthy', shastri: 'Shastry', kaveri: 'Kaveri', mysore: 'Mysuru'
 };
 
 function toAsciiDigits(str) {
   return String(str || '').replace(/[೦-೯]/g, ch => String('೦೧೨೩೪೫೬೭೮೯'.indexOf(ch)));
 }
 
-function titleCaseName(str) {
+export function indianizeName(str) {
   return String(str || '')
     .trim()
     .split(/\s+/)
-    .map(w => (/^[a-zA-Z]/.test(w) ? w.charAt(0).toUpperCase() + w.slice(1) : w))
+    .filter(Boolean)
+    .map(w => {
+      if (!/^[a-zA-Z]/.test(w)) return w;
+      const lower = w.toLowerCase();
+      if (INDIAN_NAME_NORMALIZATION[lower]) return INDIAN_NAME_NORMALIZATION[lower];
+      return w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
+    })
     .join(' ');
 }
 
 /**
- * Parse natural spoken voice input (English or Kannada) into walk-in fields:
- * e.g. "Ramesh Gowda 98450 12345 from Kaveri Agro farmer"
+ * Expand Indian English / Kannada spoken digits & multipliers ("double 9", "triple 0", "ninety eight")
+ * into a clean digit stream while preserving multi-digit chunks.
+ */
+export function expandSpokenNumbersToDigits(rawTranscript) {
+  const prepped = toAsciiDigits(rawTranscript || '')
+    // Separate boundaries like "double9", "triple0", "9double8", "forty-five"
+    .replace(/(double|dubal|dabal|triple|treble|tripple|quadruple|quad|ಡಬಲ್|ದಬಲ್|ಟ್ರಿಪಲ್)(\d)/gi, '$1 $2')
+    .replace(/(\d)(double|dubal|dabal|triple|treble|tripple|quadruple|quad|ಡಬಲ್|ದಬಲ್|ಟ್ರಿಪಲ್)/gi, '$1 $2')
+    .replace(/[-,/]/g, ' ');
+
+  const rawTokens = prepped.split(/\s+/).filter(Boolean);
+  let digitStream = '';
+  let pendingRepeat = 1;
+
+  for (let i = 0; i < rawTokens.length; i++) {
+    const clean = rawTokens[i].toLowerCase().replace(/[^a-z\u0C80-\u0CFF0-9]/g, '');
+    if (!clean) continue;
+
+    if (REPEAT_WORDS[clean]) {
+      pendingRepeat = REPEAT_WORDS[clean];
+      continue;
+    }
+
+    if (SINGLE_DIGIT_WORDS[clean] !== undefined) {
+      const d = SINGLE_DIGIT_WORDS[clean];
+      digitStream += d.repeat(pendingRepeat);
+      pendingRepeat = 1;
+      continue;
+    }
+
+    if (/^\d+$/.test(clean)) {
+      if (pendingRepeat > 1) {
+        // e.g. "double 9" -> "99", "double 98" -> repeat first digit then append rest ("998")
+        digitStream += clean.charAt(0).repeat(pendingRepeat) + clean.slice(1);
+        pendingRepeat = 1;
+      } else {
+        digitStream += clean;
+      }
+      continue;
+    }
+
+    if (MULTI_DIGIT_WORDS[clean] !== undefined) {
+      const val = MULTI_DIGIT_WORDS[clean];
+      // Handle compound tens like "ninety eight" -> 98
+      const nextClean = rawTokens[i + 1]?.toLowerCase().replace(/[^a-z\u0C80-\u0CFF0-9]/g, '') || '';
+      if (val >= 20 && val % 10 === 0 && SINGLE_DIGIT_WORDS[nextClean] !== undefined && Number(SINGLE_DIGIT_WORDS[nextClean]) > 0) {
+        digitStream += String(val + Number(SINGLE_DIGIT_WORDS[nextClean]));
+        i++;
+      } else {
+        digitStream += String(val);
+      }
+      pendingRepeat = 1;
+      continue;
+    }
+
+    pendingRepeat = 1;
+  }
+
+  return digitStream;
+}
+
+/**
+ * Parse natural spoken voice input (Indian English or Kannada) into walk-in fields:
+ * Supports "Arpitha double 9 4 5 zero triple 1 two", "Myself Ramesh Gowda 9845012345 from Kaveri Agro"
  */
 export function parseWalkInSpeech(rawTranscript) {
   const original = toAsciiDigits(rawTranscript || '').trim();
   if (!original) return {};
 
-  // Normalize spoken digit words inside a parallel copy for phone extraction
-  const tokens = original.split(/\s+/);
-  const convertedTokens = tokens.map(tok => {
-    const clean = tok.toLowerCase().replace(/[^a-z\u0C80-\u0CFF0-9]/g, '');
-    return DIGIT_WORDS[clean] ?? tok;
-  });
-  const collapsed = convertedTokens.join(' ');
-  const justDigits = collapsed.replace(/\D/g, '');
+  const justDigits = expandSpokenNumbersToDigits(original);
 
   let mobile = '';
   // Look for 10-digit Indian mobile (preferring 6-9 start, optionally preceded by 91 or 0)
@@ -304,25 +419,31 @@ export function parseWalkInSpeech(rawTranscript) {
   // Detect category keywords
   const lower = original.toLowerCase();
   let category = null;
-  if (/\b(farmer|agri|agriculture)\b|ರೈತ|ಕೃಷಿ/.test(lower)) category = 'FARMER';
-  else if (/\b(trade|buyer|dealer|distributor)\b|ವ್ಯಾಪಾರ|ಖರೀದಿದಾರ/.test(lower)) category = 'TRADE_BUYER';
+  if (/\b(farmer|agri|agriculture|kisan)\b|ರೈತ|ಕೃಷಿ/.test(lower)) category = 'FARMER';
+  else if (/\b(trade|buyer|dealer|distributor|trader)\b|ವ್ಯಾಪಾರ|ಖರೀದಿದಾರ/.test(lower)) category = 'TRADE_BUYER';
   else if (/\b(speaker|panelist|keynote)\b|ಭಾಷಣಕಾರ/.test(lower)) category = 'SPEAKER';
   else if (/\b(media|press|journalist|reporter)\b|ಮಾಧ್ಯಮ|ಪತ್ರಿಕೆ/.test(lower)) category = 'MEDIA';
   else if (/\b(delegate)\b|ಪ್ರತಿನಿಧಿ/.test(lower)) category = 'DELEGATE';
   else if (/\b(vip|minister|mla|mp|dignitary)\b|ವಿಐಪಿ|ಸಚಿವ/.test(lower)) category = 'VIP';
 
-  // Strip phone digits, category keywords & filler phrases to isolate Name & Company
+  // Strip phone digits, spoken number words, multipliers & Indian English/Kannada fillers to isolate Name & Company
+  const numberWordRegex = new RegExp(
+    `\\b(${[...Object.keys(REPEAT_WORDS), ...Object.keys(SINGLE_DIGIT_WORDS), ...Object.keys(MULTI_DIGIT_WORDS)].filter(k => /^[a-z]+$/.test(k)).join('|')})\\b`,
+    'gi'
+  );
   let residual = original
     .replace(/(?:\+?91[\s-]?)?[6-9](?:[\s-]?\d){9}/g, ' ')
-    .replace(/\d{5,}/g, ' ')
-    .replace(/\b(mobile|phone|number|name is|my name|is|category)\b/gi, ' ')
+    .replace(/\d+/g, ' ')
+    .replace(numberWordRegex, ' ')
+    .replace(/(ಡಬಲ್|ದಬಲ್|ಟ್ರಿಪಲ್|ತ್ರಿಪಲ್|ಜೀರೋ|ಜಿರೋ|ಸೊನ್ನೆ|ಶೂನ್ಯ|ಒಂದು|ಎರಡು|ಮೂರು|ನಾಲ್ಕು|ಐದು|ಆರು|ಏಳು|ಎಂಟು|ಒಂಬತ್ತು)/g, ' ')
+    .replace(/\b(myself|my self|i am|this is|calling from|hello|namaste|namaskara|my name is|name is|my name|mobile number|phone number|contact number|ph no|mobile|phone|number|no|is|plus|and|category)\b/gi, ' ')
+    .replace(/(ನನ್ನ ಹೆಸರು|ಮೊಬೈಲ್|ನಂಬರ್|ಸಂಖ್ಯೆ|ಹೆಸರು)/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 
-  // Remove trailing/standalone category words if matched
   if (category) {
     residual = residual
-      .replace(/\b(farmer|agriculture|agri|trade buyer|trade|buyer|speaker|media|press|delegate|vip)\b/gi, ' ')
+      .replace(/\b(farmer|agriculture|agri|kisan|trade buyer|trade|buyer|trader|dealer|speaker|media|press|delegate|vip)\b/gi, ' ')
       .replace(/(ರೈತರು|ರೈತ|ಕೃಷಿ|ವ್ಯಾಪಾರ ಖರೀದಿದಾರ|ಭಾಷಣಕಾರ|ಮಾಧ್ಯಮ|ಪ್ರತಿನಿಧಿ|ವಿಐಪಿ)/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
@@ -330,12 +451,12 @@ export function parseWalkInSpeech(rawTranscript) {
 
   let name = '';
   let company = '';
-  const compMatch = residual.match(/^(.*?)\s+(?:from|company|of|at|ಸಂಸ್ಥೆ|ಕಂಪನಿ)\s+(.+)$/i);
+  const compMatch = residual.match(/^(.*?)\s+(?:from|company|of|at|working in|ಸಂಸ್ಥೆ|ಕಂಪನಿ)\s+(.+)$/i);
   if (compMatch) {
-    name = titleCaseName(compMatch[1]);
-    company = titleCaseName(compMatch[2]);
+    name = indianizeName(compMatch[1]);
+    company = indianizeName(compMatch[2]);
   } else {
-    name = titleCaseName(residual);
+    name = indianizeName(residual);
   }
 
   const patch = {};
@@ -348,26 +469,42 @@ export function parseWalkInSpeech(rawTranscript) {
 
 export function useVoiceFill({ lang = 'en', onFill }) {
   const recRef = useRef(null);
+  const silenceTimerRef = useRef(null);
+  const onFillRef = useRef(onFill);
+  onFillRef.current = onFill;
+
   const [listeningField, setListeningField] = useState(''); // '' | 'ALL' | 'name' | 'mobile' | 'company'
   const [transcript, setTranscript] = useState('');
   const [voiceError, setVoiceError] = useState('');
+  const [altNames, setAltNames] = useState([]);
 
   const SpeechRecognition = typeof window !== 'undefined'
     ? (window.SpeechRecognition || window.webkitSpeechRecognition)
     : null;
   const isSupported = Boolean(SpeechRecognition);
 
+  const clearSilenceTimer = useCallback(() => {
+    if (silenceTimerRef.current) {
+      clearTimeout(silenceTimerRef.current);
+      silenceTimerRef.current = null;
+    }
+  }, []);
+
   const stopListening = useCallback(() => {
+    clearSilenceTimer();
     try { recRef.current?.stop(); } catch {}
     recRef.current = null;
     setListeningField('');
-  }, []);
+  }, [clearSilenceTimer]);
 
   useEffect(() => () => stopListening(), [stopListening]);
 
   const startListening = useCallback((fieldMode = 'ALL', speechLangOverride = null) => {
     setVoiceError('');
     setTranscript('');
+    setAltNames([]);
+    clearSilenceTimer();
+
     if (!SpeechRecognition) {
       setVoiceError(tx(lang, 'voiceNotSupported'));
       return;
@@ -377,41 +514,106 @@ export function useVoiceFill({ lang = 'en', onFill }) {
     const rec = new SpeechRecognition();
     rec.lang = speechLangOverride || (lang === 'kn' ? 'kn-IN' : 'en-IN');
     rec.interimResults = true;
-    rec.maxAlternatives = 1;
-    rec.continuous = false;
+    rec.maxAlternatives = 5;
+    rec.continuous = true;
+
+    let finalSegments = [];
+
+    const applyParsed = (fullText, alternativesList = []) => {
+      if (!fullText) return {};
+      if (fieldMode === 'ALL') {
+        // Pick the best alternative if one yields a clean 10-digit Indian mobile or better Indian name
+        let chosen = parseWalkInSpeech(fullText);
+        const candidateAlts = new Set();
+        for (const altText of alternativesList) {
+          const p = parseWalkInSpeech(altText);
+          if (p.name) candidateAlts.add(p.name);
+          if (!chosen.mobile && p.mobile) chosen = { ...chosen, mobile: p.mobile };
+        }
+        if (chosen.name) candidateAlts.delete(chosen.name);
+        // Also keep raw un-normalized spelling as a 1-tap toggle (e.g. Arpitha <-> Arpita)
+        const rawFirst = fullText.replace(/\d+/g, '').trim().split(/\s+/)[0];
+        if (rawFirst && chosen.name && rawFirst.toLowerCase() !== chosen.name.toLowerCase() && /^[a-zA-Z]{3,}$/.test(rawFirst)) {
+          candidateAlts.add(rawFirst.charAt(0).toUpperCase() + rawFirst.slice(1).toLowerCase());
+        }
+        if (candidateAlts.size > 0) setAltNames(Array.from(candidateAlts).slice(0, 3));
+        onFillRef.current?.(chosen, fullText);
+        return chosen;
+      } else if (fieldMode === 'mobile') {
+        const allCands = [fullText, ...alternativesList];
+        let mobile = '';
+        for (const cand of allCands) {
+          const p = parseWalkInSpeech(cand);
+          if (p.mobile && p.mobile.length === 10) { mobile = p.mobile; break; }
+          const fallbackDigits = expandSpokenNumbersToDigits(cand);
+          if (fallbackDigits.length >= 10) { mobile = fallbackDigits.slice(-10); break; }
+        }
+        if (mobile) onFillRef.current?.({ mobile }, fullText);
+        return { mobile };
+      } else if (fieldMode === 'name') {
+        const cleanedName = parseWalkInSpeech(fullText).name || indianizeName(fullText);
+        const candidateAlts = new Set();
+        for (const altText of alternativesList) {
+          const candName = parseWalkInSpeech(altText).name || indianizeName(altText);
+          if (candName && candName !== cleanedName) candidateAlts.add(candName);
+        }
+        const rawClean = fullText.trim();
+        if (rawClean && cleanedName && rawClean.toLowerCase() !== cleanedName.toLowerCase() && /^[a-zA-Z\s]{3,}$/.test(rawClean)) {
+          candidateAlts.add(rawClean.replace(/\b\w/g, c => c.toUpperCase()));
+        }
+        if (candidateAlts.size > 0) setAltNames(Array.from(candidateAlts).slice(0, 3));
+        if (cleanedName) onFillRef.current?.({ name: cleanedName }, fullText);
+        return { name: cleanedName };
+      } else if (fieldMode === 'company') {
+        const company = indianizeName(fullText);
+        if (company) onFillRef.current?.({ company }, fullText);
+        return { company };
+      }
+      return {};
+    };
 
     rec.onresult = (evt) => {
-      let text = '';
-      let isFinal = false;
+      let interim = '';
+      let latestAlts = [];
       for (let i = evt.resultIndex; i < evt.results.length; i++) {
-        text += evt.results[i][0].transcript + ' ';
-        if (evt.results[i].isFinal) isFinal = true;
-      }
-      const cleaned = text.trim();
-      setTranscript(cleaned);
-      if (isFinal && cleaned) {
-        if (fieldMode === 'ALL') {
-          onFill(parseWalkInSpeech(cleaned), cleaned);
-        } else if (fieldMode === 'mobile') {
-          const parsed = parseWalkInSpeech(cleaned);
-          const fallbackDigits = toAsciiDigits(cleaned).replace(/\D/g, '').slice(-10);
-          const mobile = parsed.mobile || fallbackDigits;
-          if (mobile) onFill({ mobile }, cleaned);
-        } else if (fieldMode === 'name') {
-          onFill({ name: titleCaseName(cleaned) }, cleaned);
-        } else if (fieldMode === 'company') {
-          onFill({ company: titleCaseName(cleaned) }, cleaned);
+        const resItem = evt.results[i];
+        const top = resItem[0]?.transcript || '';
+        if (resItem.isFinal) {
+          finalSegments.push(top.trim());
+          for (let a = 1; a < resItem.length; a++) {
+            if (resItem[a]?.transcript) latestAlts.push(resItem[a].transcript.trim());
+          }
+        } else {
+          interim += top + ' ';
         }
       }
+
+      const combined = [...finalSegments, interim.trim()].filter(Boolean).join(' ').trim();
+      setTranscript(combined);
+
+      // Apply live immediately so user gets instant zero-lag visual feedback
+      const applied = applyParsed(combined, latestAlts);
+
+      // Smart debounce auto-stop so user doesn't wait 3-4s for Chrome VAD timeout
+      clearSilenceTimer();
+      const autoStopMs = (fieldMode === 'mobile' && applied?.mobile?.length === 10) ? 750 : 1250;
+      silenceTimerRef.current = setTimeout(() => {
+        try { rec.stop(); } catch {}
+      }, autoStopMs);
     };
 
     rec.onerror = (evt) => {
-      if (evt.error !== 'aborted') {
+      if (evt.error !== 'aborted' && evt.error !== 'no-speech') {
         setVoiceError(`Voice error (${evt.error}). Check mic permission or type directly.`);
       }
+      clearSilenceTimer();
       setListeningField('');
     };
-    rec.onend = () => setListeningField('');
+
+    rec.onend = () => {
+      clearSilenceTimer();
+      setListeningField('');
+    };
 
     recRef.current = rec;
     setListeningField(fieldMode);
@@ -419,15 +621,17 @@ export function useVoiceFill({ lang = 'en', onFill }) {
       rec.start();
     } catch (e) {
       setVoiceError(e.message || 'Could not start microphone.');
+      clearSilenceTimer();
       setListeningField('');
     }
-  }, [SpeechRecognition, lang, onFill]);
+  }, [SpeechRecognition, lang, clearSilenceTimer]);
 
   return {
     isSupported,
     listeningField,
     transcript,
     voiceError,
+    altNames,
     startListening,
     stopListening
   };
