@@ -522,8 +522,26 @@ export function BrandedQrCard({
 
       {/* Center QR & Visitor Details */}
       <div style={{ position: 'relative', zIndex: 1, padding: '12px 18px 14px' }}>
-        {headline && <h2 style={{ margin: '2px 0 2px', fontSize: '20px', fontWeight: 800, color: '#0f172a' }}>{headline}</h2>}
-        {subline && <div style={{ fontSize: '12.5px', fontWeight: 700, color: category ? resolvedAccent : '#475569', marginBottom: '8px' }}>{subline}</div>}
+        {headline && <h2 style={{ margin: '2px 0 4px', fontSize: '20px', fontWeight: 800, color: '#0f172a' }}>{headline}</h2>}
+        {(badgeText || category) && (
+          <div style={{ marginBottom: '4px' }}>
+            <span style={{
+              display: 'inline-block',
+              background: theme.badgeBg,
+              color: theme.badgeText,
+              border: `1px solid ${theme.ring}`,
+              padding: '2px 11px',
+              borderRadius: '999px',
+              fontSize: '11px',
+              fontWeight: 800,
+              letterSpacing: '0.6px',
+              textTransform: 'uppercase'
+            }}>
+              {badgeText || theme.label}
+            </span>
+          </div>
+        )}
+        {subline && <div style={{ fontSize: '12px', fontWeight: 600, color: '#475569', marginBottom: '8px' }}>{subline}</div>}
 
         {qrSrc && (
           <div style={{
