@@ -108,6 +108,7 @@ function initExhibitionDb() {
       sessions_json TEXT DEFAULT '[]',
       categories_json TEXT DEFAULT '["GENERAL","TRADE_BUYER","VIP","SPEAKER","MEDIA","DELEGATE"]',
       config_json TEXT DEFAULT '{}',
+      pass_layout_json TEXT,
       created_at TEXT DEFAULT CURRENT_TIMESTAMP
     );
 
@@ -142,6 +143,8 @@ function initExhibitionDb() {
       email_masked TEXT,
       company TEXT,
       designation TEXT,
+      district TEXT,
+      taluk TEXT,
       category TEXT DEFAULT 'GENERAL',
       is_vip INTEGER DEFAULT 0,
       registration_type TEXT DEFAULT 'PRE_REGISTERED',
@@ -297,6 +300,9 @@ function initExhibitionDb() {
   try { exDb.exec("UPDATE exhibition_events SET spandana_logo='/exhibition/spandana-logo-blue.png' WHERE spandana_logo IN ('/exhibition/spandana-logo.svg', '/exhibition/spandana-logo.png') OR spandana_logo IS NULL"); } catch {}
   try { exDb.exec("ALTER TABLE exhibition_events ADD COLUMN banner_image TEXT DEFAULT '/exhibition/first-circle-expo-2027-banner.jpg'"); } catch {}
   try { exDb.exec("ALTER TABLE exhibition_events ADD COLUMN public_base_url TEXT"); } catch {}
+  try { exDb.exec("ALTER TABLE exhibition_events ADD COLUMN pass_layout_json TEXT"); } catch {}
+  try { exDb.exec("ALTER TABLE exhibition_visitors ADD COLUMN district TEXT"); } catch {}
+  try { exDb.exec("ALTER TABLE exhibition_visitors ADD COLUMN taluk TEXT"); } catch {}
 
   seedDemoExhibitionIfEmpty(exDb);
   upgradeLegacySeededDefaults(exDb);
@@ -481,6 +487,10 @@ export function mountExhibitionModule(app, { secret }) {
   }
 
   function formatEventBranding(ev) {
+    let passLayout = null;
+    try {
+      if (ev.pass_layout_json) passLayout = JSON.parse(ev.pass_layout_json);
+    } catch {}
     return {
       eventName: ev.event_name || ev.name,
       editionLabel: ev.edition_label || '5th Edition • Udyami Vokkaliga',
@@ -493,7 +503,8 @@ export function mountExhibitionModule(app, { secret }) {
       swagathamLogo: ev.swagatham_logo || '/logo.png',
       spandanaLogo: ev.spandana_logo || '/exhibition/spandana-logo-blue.png',
       bannerImage: ev.banner_image || '/exhibition/first-circle-expo-2027-banner.jpg',
-      publicBaseUrl: ev.public_base_url || ''
+      publicBaseUrl: ev.public_base_url || '',
+      passLayout
     };
   }
 
@@ -512,6 +523,8 @@ export function mountExhibitionModule(app, { secret }) {
     }
     return getAppBaseUrl(req);
   }
+
+  const ALLOWED_LEAD_SHARE_FIELDS = ['name', 'mobile', 'email', 'company', 'designation', 'district', 'taluk'];
 
   // ==================== STATUS & ISOLATION HEALTH ====================
   router.get('/status', (req, res) => {
@@ -613,6 +626,8 @@ export function mountExhibitionModule(app, { secret }) {
       email = '',
       company = '',
       designation = '',
+      district = '',
+      taluk = '',
       category = 'GENERAL',
       registration_type = 'PRE_REGISTERED',
       counter_id = null,
@@ -657,13 +672,13 @@ export function mountExhibitionModule(app, { secret }) {
         INSERT INTO exhibition_visitors (
           event_id, express_code, pass_token, share_pin, name,
           mobile_enc, mobile_hmac, mobile_masked, mobile_last4,
-          email_enc, email_masked, company, designation, category, is_vip,
+          email_enc, email_masked, company, designation, district, taluk, category, is_vip,
           registration_type, counter_id, registered_by_user_id,
           entry_status, entry_count, first_entry_at, last_entry_at
         ) VALUES (
           ?, ?, ?, ?, ?,
           ?, ?, ?, ?,
-          ?, ?, ?, ?, ?, ?,
+          ?, ?, ?, ?, ?, ?, ?, ?,
           ?, ?, ?,
           ?, ?, ?, ?
         )
@@ -673,6 +688,8 @@ export function mountExhibitionModule(app, { secret }) {
         email ? encryptPII(String(email).trim()) : null, email ? maskEmail(email.trim()) : null,
         company ? String(company).trim() : null,
         designation ? String(designation).trim() : null,
+        district ? String(district).trim() : null,
+        taluk ? String(taluk).trim() : null,
         category, isVip,
         regType, counter_id || null, actorUserId,
         entryStatus, checkInNow ? 1 : 0,
@@ -741,7 +758,7 @@ export function mountExhibitionModule(app, { secret }) {
   async function buildPassPayload(passToken) {
     const v = exDb.prepare(`
       SELECT v.*, e.slug event_slug, e.name event_name, e.edition_label, e.venue event_venue, e.start_date, e.end_date,
-             e.organizer_name, e.processor_name, e.organizer_logo, e.swagatham_logo, e.spandana_logo, e.banner_image, e.public_base_url,
+             e.organizer_name, e.processor_name, e.organizer_logo, e.swagatham_logo, e.spandana_logo, e.banner_image, e.public_base_url, e.pass_layout_json,
              e.dpo_name, e.dpo_email, e.retention_days, e.retention_expires_at, e.notice_version
       FROM exhibition_visitors v
       JOIN exhibition_events e ON e.id = v.event_id
@@ -792,6 +809,8 @@ export function mountExhibitionModule(app, { secret }) {
         email: v.dpdp_erased ? null : decryptPII(v.email_enc),
         company: v.company,
         designation: v.designation,
+        district: v.district,
+        taluk: v.taluk,
         category: v.category,
         isVip: Boolean(v.is_vip),
         registrationType: v.registration_type,
@@ -843,10 +862,10 @@ export function mountExhibitionModule(app, { secret }) {
     const { action } = req.body || {};
 
     if (action === 'CORRECT_DATA') {
-      const { name, email, company, designation } = req.body;
+      const { name, email, company, designation, district, taluk } = req.body;
       exDb.prepare(`
         UPDATE exhibition_visitors
-        SET name=?, email_enc=?, email_masked=?, company=?, designation=?, updated_at=CURRENT_TIMESTAMP
+        SET name=?, email_enc=?, email_masked=?, company=?, designation=?, district=?, taluk=?, updated_at=CURRENT_TIMESTAMP
         WHERE id=?
       `).run(
         name && String(name).trim() ? String(name).trim() : v.name,
@@ -854,6 +873,8 @@ export function mountExhibitionModule(app, { secret }) {
         email !== undefined ? (email ? maskEmail(String(email).trim()) : null) : v.email_masked,
         company !== undefined ? (company ? String(company).trim() : null) : v.company,
         designation !== undefined ? (designation ? String(designation).trim() : null) : v.designation,
+        district !== undefined ? (district ? String(district).trim() : null) : v.district,
+        taluk !== undefined ? (taluk ? String(taluk).trim() : null) : v.taluk,
         v.id
       );
       exAudit(v.event_id, null, 'DATA_PRINCIPAL', 'DPDP_CORRECTION', 'VISITOR', v.id, 'Visitor updated personal details via Digital Pass');
@@ -905,7 +926,7 @@ export function mountExhibitionModule(app, { secret }) {
           SET name='[Erased under DPDP Act]',
               mobile_enc=NULL, mobile_hmac=NULL, mobile_masked='ERASED', mobile_last4=NULL,
               email_enc=NULL, email_masked=NULL,
-              company=NULL, designation=NULL,
+              company=NULL, designation=NULL, district=NULL, taluk=NULL,
               dpdp_erased=1, erased_at=?, updated_at=CURRENT_TIMESTAMP
           WHERE id=?
         `).run(now, v.id);
@@ -955,7 +976,7 @@ export function mountExhibitionModule(app, { secret }) {
     const exUser = exDb.prepare(`
       SELECT u.id, u.name, u.stall_number, u.company_name, u.stall_token, e.slug as event_slug, e.name as event_name,
              e.edition_label, e.venue as event_venue, e.start_date, e.end_date,
-             e.organizer_name, e.processor_name, e.organizer_logo, e.swagatham_logo, e.spandana_logo, e.banner_image, e.public_base_url,
+             e.organizer_name, e.processor_name, e.organizer_logo, e.swagatham_logo, e.spandana_logo, e.banner_image, e.public_base_url, e.pass_layout_json,
              e.dpo_name, e.dpo_email, e.retention_days, e.retention_expires_at, e.notice_version
       FROM exhibition_users u
       JOIN exhibition_events e ON e.id = u.event_id
@@ -1007,8 +1028,7 @@ export function mountExhibitionModule(app, { secret }) {
       return res.status(400).json({ message: 'This pass has been erased under DPDP.' });
     }
 
-    const allowedFieldSet = ['name', 'mobile', 'email', 'company', 'designation'];
-    const filteredFields = Array.isArray(sharedFields) ? sharedFields.filter(f => allowedFieldSet.includes(f)) : ['name', 'company'];
+    const filteredFields = Array.isArray(sharedFields) ? sharedFields.filter(f => ALLOWED_LEAD_SHARE_FIELDS.includes(f)) : ['name', 'company'];
     if (!filteredFields.includes('name')) filteredFields.unshift('name');
 
     exDb.exec('BEGIN');
@@ -1176,6 +1196,9 @@ export function mountExhibitionModule(app, { secret }) {
       name: v.name,
       mobileMasked: v.mobile_masked,
       company: v.company,
+      designation: v.designation,
+      district: v.district,
+      taluk: v.taluk,
       category: v.category,
       isVip: Boolean(v.is_vip),
       registrationType: v.registration_type,
@@ -1441,7 +1464,7 @@ export function mountExhibitionModule(app, { secret }) {
   router.get('/public/group-pass/:groupToken', async (req, res) => {
     const gp = exDb.prepare(`
       SELECT gp.*, e.slug as event_slug, e.name as event_name, e.edition_label, e.venue as event_venue, e.start_date, e.end_date,
-             e.organizer_name, e.processor_name, e.organizer_logo, e.swagatham_logo, e.spandana_logo, e.banner_image, e.public_base_url,
+             e.organizer_name, e.processor_name, e.organizer_logo, e.swagatham_logo, e.spandana_logo, e.banner_image, e.public_base_url, e.pass_layout_json,
              e.dpo_name, e.dpo_email, e.retention_days, e.retention_expires_at, e.notice_version
       FROM exhibition_group_passes gp
       JOIN exhibition_events e ON e.id = gp.event_id
@@ -1544,7 +1567,7 @@ export function mountExhibitionModule(app, { secret }) {
     const eventId = req.exUser.event_id || Number(req.query.eventId) || exDb.prepare('SELECT id FROM exhibition_events ORDER BY id DESC LIMIT 1').get()?.id;
     if (!eventId) return res.json([]);
     const rows = exDb.prepare(`
-      SELECT id, express_code, pass_token, name, mobile_masked, company, designation, category, is_vip, entry_status, entry_count, first_entry_at, last_entry_at, created_at
+      SELECT id, express_code, pass_token, name, mobile_masked, company, designation, district, taluk, category, is_vip, entry_status, entry_count, first_entry_at, last_entry_at, created_at
       FROM exhibition_visitors
       WHERE event_id = ? AND (is_vip = 1 OR category = 'VIP' OR category = 'SPEAKER') AND dpdp_erased = 0
       ORDER BY id DESC
@@ -1560,7 +1583,7 @@ export function mountExhibitionModule(app, { secret }) {
     const u = exDb.prepare(`
       SELECT u.id, u.name, u.username, u.stall_number, u.stall_type, u.company_name, u.stall_token, u.event_id,
              e.name as event_name, e.slug as event_slug, e.edition_label, e.venue as event_venue, e.start_date, e.end_date,
-             e.organizer_name, e.processor_name, e.organizer_logo, e.swagatham_logo, e.spandana_logo, e.banner_image, e.public_base_url
+             e.organizer_name, e.processor_name, e.organizer_logo, e.swagatham_logo, e.spandana_logo, e.banner_image, e.public_base_url, e.pass_layout_json
       FROM exhibition_users u
       JOIN exhibition_events e ON e.id = u.event_id
       WHERE u.id = ?
@@ -1572,7 +1595,7 @@ export function mountExhibitionModule(app, { secret }) {
 
   router.post('/exhibitor/scan-visitor', exAuth('EXHIBITOR'), (req, res) => {
     if (req.exUser.isCoreAdmin) return res.status(400).json({ message: 'Use an Exhibitor login to scan stall leads.' });
-    const { qrPayload, sharePin, sharedFields = ['name', 'mobile', 'email', 'company', 'designation'] } = req.body || {};
+    const { qrPayload, sharePin, sharedFields = ALLOWED_LEAD_SHARE_FIELDS } = req.body || {};
     const visitor = resolveVisitorForScan(req.exUser.event_id, qrPayload);
     if (!visitor) return res.status(404).json({ message: 'Visitor pass not found for this exhibition.' });
     if (visitor.dpdp_erased) return res.status(400).json({ message: 'Visitor data has been erased under DPDP.' });
@@ -1602,8 +1625,7 @@ export function mountExhibitionModule(app, { secret }) {
     }
 
     const ev = exDb.prepare('SELECT notice_version FROM exhibition_events WHERE id=?').get(req.exUser.event_id);
-    const allowedFieldSet = ['name', 'mobile', 'email', 'company', 'designation'];
-    const filteredFields = Array.isArray(sharedFields) ? sharedFields.filter(f => allowedFieldSet.includes(f)) : allowedFieldSet;
+    const filteredFields = Array.isArray(sharedFields) ? sharedFields.filter(f => ALLOWED_LEAD_SHARE_FIELDS.includes(f)) : ALLOWED_LEAD_SHARE_FIELDS;
     if (!filteredFields.includes('name')) filteredFields.unshift('name');
 
     exDb.exec('BEGIN');
@@ -1660,6 +1682,8 @@ export function mountExhibitionModule(app, { secret }) {
         email: null,
         company: null,
         designation: null,
+        district: null,
+        taluk: null,
         notes: lead.notes
       };
     }
@@ -1676,6 +1700,8 @@ export function mountExhibitionModule(app, { secret }) {
       email: fields.includes('email') ? decryptPII(visitor.email_enc) : null,
       company: fields.includes('company') ? visitor.company : null,
       designation: fields.includes('designation') ? visitor.designation : null,
+      district: fields.includes('district') ? visitor.district : null,
+      taluk: fields.includes('taluk') ? visitor.taluk : null,
       category: visitor.category,
       notes: lead.notes
     };
@@ -1685,7 +1711,7 @@ export function mountExhibitionModule(app, { secret }) {
     if (req.exUser.isCoreAdmin) return res.json([]);
     const rows = exDb.prepare(`
       SELECT l.*, v.express_code, v.name as v_name, v.mobile_enc, v.email_enc, v.company as v_company,
-             v.designation as v_designation, v.category, v.dpdp_erased, v.erased_at
+             v.designation as v_designation, v.district as v_district, v.taluk as v_taluk, v.category, v.dpdp_erased, v.erased_at
       FROM exhibitor_leads l
       JOIN exhibition_visitors v ON v.id = l.visitor_id
       WHERE l.exhibitor_id = ?
@@ -1699,6 +1725,8 @@ export function mountExhibitionModule(app, { secret }) {
       email_enc: r.email_enc,
       company: r.v_company,
       designation: r.v_designation,
+      district: r.v_district,
+      taluk: r.v_taluk,
       category: r.category,
       dpdp_erased: r.dpdp_erased,
       erased_at: r.erased_at
@@ -1721,14 +1749,14 @@ export function mountExhibitionModule(app, { secret }) {
     if (req.exUser.isCoreAdmin) return res.status(400).json({ message: 'Log in as Exhibitor to export stall leads.' });
     const rows = exDb.prepare(`
       SELECT l.*, v.express_code, v.name as v_name, v.mobile_enc, v.email_enc, v.company as v_company,
-             v.designation as v_designation, v.category, v.dpdp_erased, v.erased_at
+             v.designation as v_designation, v.district as v_district, v.taluk as v_taluk, v.category, v.dpdp_erased, v.erased_at
       FROM exhibitor_leads l
       JOIN exhibition_visitors v ON v.id = l.visitor_id
       WHERE l.exhibitor_id = ? AND l.lead_status != 'CONSENT_WITHDRAWN' AND v.dpdp_erased = 0
       ORDER BY l.id DESC
     `).all(req.exUser.id);
 
-    const header = ['Express Code', 'Name', 'Mobile', 'Email', 'Company', 'Designation', 'Category', 'Capture Mode', 'Status', 'Notes', 'Captured At'];
+    const header = ['Express Code', 'Name', 'Mobile', 'Email', 'Company', 'Designation', 'District', 'Taluk', 'Category', 'Capture Mode', 'Status', 'Notes', 'Captured At'];
     const lines = [header.join(',')];
     for (const r of rows) {
       const f = formatLeadForExhibitor(r, {
@@ -1738,11 +1766,13 @@ export function mountExhibitionModule(app, { secret }) {
         email_enc: r.email_enc,
         company: r.v_company,
         designation: r.v_designation,
+        district: r.v_district,
+        taluk: r.v_taluk,
         category: r.category,
         dpdp_erased: r.dpdp_erased,
         erased_at: r.erased_at
       });
-      lines.push([f.express_code, f.name, f.mobile, f.email, f.company, f.designation, f.category, f.capture_mode, f.lead_status, f.notes, f.captured_at].map(csvEscape).join(','));
+      lines.push([f.express_code, f.name, f.mobile, f.email, f.company, f.designation, f.district, f.taluk, f.category, f.capture_mode, f.lead_status, f.notes, f.captured_at].map(csvEscape).join(','));
     }
     exAudit(req.exUser.event_id, req.exUser.id, 'EXHIBITOR', 'EXPORT_STALL_LEADS', 'EXPORT', req.exUser.id, `Exported ${rows.length} consented leads`);
     res.setHeader('Content-Type', 'text/csv');
@@ -1774,13 +1804,19 @@ export function mountExhibitionModule(app, { secret }) {
 
     const {
       name, edition_label, venue, start_date, end_date,
-      organizer_name, processor_name, organizer_logo, swagatham_logo, spandana_logo, banner_image, public_base_url
+      organizer_name, processor_name, organizer_logo, swagatham_logo, spandana_logo, banner_image, public_base_url,
+      pass_layout, passLayout
     } = req.body || {};
+
+    const incomingLayout = pass_layout !== undefined ? pass_layout : passLayout;
+    const nextLayoutJson = incomingLayout !== undefined
+      ? (incomingLayout ? (typeof incomingLayout === 'string' ? incomingLayout : JSON.stringify(incomingLayout)) : null)
+      : ev.pass_layout_json;
 
     exDb.prepare(`
       UPDATE exhibition_events
       SET name=?, edition_label=?, venue=?, start_date=?, end_date=?,
-          organizer_name=?, processor_name=?, organizer_logo=?, swagatham_logo=?, spandana_logo=?, banner_image=?, public_base_url=?
+          organizer_name=?, processor_name=?, organizer_logo=?, swagatham_logo=?, spandana_logo=?, banner_image=?, public_base_url=?, pass_layout_json=?
       WHERE id=?
     `).run(
       name && String(name).trim() ? String(name).trim() : ev.name,
@@ -1795,11 +1831,29 @@ export function mountExhibitionModule(app, { secret }) {
       spandana_logo !== undefined ? (spandana_logo || '/exhibition/spandana-logo-blue.png') : ev.spandana_logo,
       banner_image !== undefined ? banner_image : ev.banner_image,
       public_base_url !== undefined ? String(public_base_url || '').trim() : ev.public_base_url,
+      nextLayoutJson,
       ev.id
     );
     exAudit(ev.id, req.exUser.id, req.exUser.role, 'MASTER_DATA_UPDATED', 'EVENT', ev.id, `Updated Exhibition Master Data (${name || ev.name})`);
     const updated = exDb.prepare('SELECT * FROM exhibition_events WHERE id=?').get(ev.id);
     res.json({ message: 'Exhibition Master Data updated by Super Admin.', branding: formatEventBranding(updated) });
+  });
+
+  // Save Pass & Watermark Layout to Production (Super Admin or Organizer Admin)
+  router.put('/admin/pass-layout/:id', exAuth('FIRST_CIRCLE_ADMIN'), (req, res) => {
+    const eventId = Number(req.params.id);
+    if (!req.exUser.isCoreAdmin && req.exUser.role !== 'SUPER_ADMIN' && req.exUser.event_id !== eventId) {
+      return res.status(403).json({ message: 'Forbidden' });
+    }
+    const ev = exDb.prepare('SELECT * FROM exhibition_events WHERE id=?').get(eventId);
+    if (!ev) return res.status(404).json({ message: 'Exhibition event not found' });
+
+    const incoming = req.body?.passLayout ?? req.body?.pass_layout ?? req.body;
+    const nextJson = incoming && typeof incoming === 'object' ? JSON.stringify(incoming) : null;
+    exDb.prepare('UPDATE exhibition_events SET pass_layout_json=? WHERE id=?').run(nextJson, ev.id);
+    exAudit(ev.id, req.exUser.id, req.exUser.role, 'PASS_LAYOUT_UPDATED', 'EVENT', ev.id, nextJson ? 'Saved custom QR Pass layout to production' : 'Reset QR Pass layout to defaults');
+    const updated = exDb.prepare('SELECT * FROM exhibition_events WHERE id=?').get(ev.id);
+    res.json({ message: nextJson ? 'Pass layout saved to production!' : 'Pass layout reset to defaults.', branding: formatEventBranding(updated) });
   });
 
   router.post('/admin/events', exAuth(), (req, res) => {
@@ -2138,7 +2192,7 @@ export function mountExhibitionModule(app, { secret }) {
     const eventId = Number(req.params.eventId);
     if (!req.exUser.isCoreAdmin && req.exUser.event_id !== eventId) return res.status(403).json({ message: 'Forbidden' });
     const rows = exDb.prepare(`
-      SELECT id, express_code, pass_token, name, mobile_masked, email_masked, company, designation,
+      SELECT id, express_code, pass_token, name, mobile_masked, email_masked, company, designation, district, taluk,
              category, is_vip, registration_type, counter_id, entry_status, entry_count,
              first_entry_at, last_entry_at, exit_at, dpdp_erased, erased_at, created_at
       FROM exhibition_visitors
@@ -2187,6 +2241,8 @@ export function mountExhibitionModule(app, { secret }) {
       email: v.dpdp_erased ? null : decryptPII(v.email_enc),
       company: v.company,
       designation: v.designation,
+      district: v.district,
+      taluk: v.taluk,
       category: v.category,
       is_vip: Boolean(v.is_vip),
       registration_type: v.registration_type,
@@ -2200,10 +2256,10 @@ export function mountExhibitionModule(app, { secret }) {
     exAudit(eventId, req.exUser.id, req.exUser.role, 'EVENT_DATA_EXPORTED', 'EVENT', eventId, `Format=${format}, Rows=${visitors.length}`);
 
     if (format === 'csv') {
-      const header = ['Express Code', 'Name', 'Mobile', 'Email', 'Company', 'Designation', 'Category', 'VIP', 'Reg Type', 'Entry Status', 'Entry Count', 'First Entry', 'DPDP Erased', 'Created At'];
+      const header = ['Express Code', 'Name', 'Mobile', 'Email', 'Company', 'Designation', 'District', 'Taluk', 'Category', 'VIP', 'Reg Type', 'Entry Status', 'Entry Count', 'First Entry', 'DPDP Erased', 'Created At'];
       const lines = [header.join(',')];
       for (const v of visitors) {
-        lines.push([v.express_code, v.name, v.mobile, v.email, v.company, v.designation, v.category, v.is_vip, v.registration_type, v.entry_status, v.entry_count, v.first_entry_at, v.dpdp_erased, v.created_at].map(csvEscape).join(','));
+        lines.push([v.express_code, v.name, v.mobile, v.email, v.company, v.designation, v.district, v.taluk, v.category, v.is_vip, v.registration_type, v.entry_status, v.entry_count, v.first_entry_at, v.dpdp_erased, v.created_at].map(csvEscape).join(','));
       }
       res.setHeader('Content-Type', 'text/csv');
       res.setHeader('Content-Disposition', `attachment; filename="exhibition-${ev.slug}-export.csv"`);
@@ -2234,7 +2290,7 @@ export function mountExhibitionModule(app, { secret }) {
         UPDATE exhibition_visitors
         SET name='[Purged per DPDP Retention]',
             mobile_enc=NULL, mobile_hmac=NULL, mobile_masked='PURGED', mobile_last4=NULL,
-            email_enc=NULL, email_masked=NULL, company=NULL, designation=NULL,
+            email_enc=NULL, email_masked=NULL, company=NULL, designation=NULL, district=NULL, taluk=NULL,
             dpdp_erased=1, erased_at=?, updated_at=CURRENT_TIMESTAMP
         WHERE event_id=? AND dpdp_erased=0
       `).run(now, eventId);

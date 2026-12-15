@@ -133,12 +133,12 @@ function loadImg(src) {
   });
 }
 
-function drawContain(ctx, img, cx, y, maxW, maxH) {
+function drawContain(ctx, img, cx, cy, maxW, maxH) {
   if (!img || !img.width || !img.height) return;
   const scale = Math.min(maxW / img.width, maxH / img.height);
   const w = img.width * scale;
   const h = img.height * scale;
-  ctx.drawImage(img, cx - w / 2, y + (maxH - h) / 2, w, h);
+  ctx.drawImage(img, cx - w / 2, cy - h / 2, w, h);
 }
 
 function drawRoundRect(ctx, x, y, w, h, r) {
@@ -177,14 +177,66 @@ export const DEFAULT_WM_CONFIG = {
   regFull: { xPct: 50, yPct: 54, widthPct: 105, opacity: 0.28 }
 };
 
+export const DEFAULT_PASS_LAYOUT = {
+  watermark:    { xPct: 50, yPct: 53, widthPct: 100, opacity: 0.36, visible: true },
+  orgLogo:      { xPct: 35, yPct: 5.5, widthPct: 31, visible: true },
+  eventTag:     { xPct: 68, yPct: 5.5, fontSize: 22, text: 'Expo 2027', visible: true },
+  name:         { xPct: 50, yPct: 14.5, fontSize: 32, visible: true },
+  type:         { xPct: 50, yPct: 21, fontSize: 20, visible: true },
+  qr:           { xPct: 50, yPct: 47, sizePct: 42, visible: true },
+  codeBox:      { xPct: 50, yPct: 82, widthPct: 86, fontSize: 28, visible: true },
+  spoorthyLogo: { xPct: 18, yPct: 95.2, widthPct: 22, visible: true },
+  spandanaLogo: { xPct: 82, yPct: 95.2, widthPct: 23, visible: true },
+  regFull:      { xPct: 50, yPct: 54, widthPct: 105, opacity: 0.28, visible: true }
+};
+
+export function mergePassLayout(prodLayout = null) {
+  let localLayout = null;
+  let legacyWm = null;
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('swagatham_pass_layout_v1') : null;
+    if (raw) localLayout = JSON.parse(raw);
+    const wmRaw = typeof localStorage !== 'undefined' ? localStorage.getItem('swagatham_wm_config_v2') : null;
+    if (wmRaw) legacyWm = JSON.parse(wmRaw);
+  } catch {}
+
+  const base = JSON.parse(JSON.stringify(DEFAULT_PASS_LAYOUT));
+  const applyLayer = (src) => {
+    if (!src || typeof src !== 'object') return;
+    for (const key of Object.keys(base)) {
+      if (src[key] && typeof src[key] === 'object') {
+        base[key] = { ...base[key], ...src[key] };
+      }
+    }
+    if (src.passSingle && typeof src.passSingle === 'object') {
+      base.watermark = { ...base.watermark, ...src.passSingle };
+    }
+  };
+  if (prodLayout && typeof prodLayout === 'object') {
+    applyLayer(prodLayout);
+  } else {
+    applyLayer(legacyWm);
+    applyLayer(localLayout);
+  }
+  return base;
+}
+
 export function getSavedWatermarkConfig() {
   try {
-    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('swagatham_wm_config_v2') : null;
-    if (!raw) return DEFAULT_WM_CONFIG;
-    const parsed = JSON.parse(raw);
+    const layout = mergePassLayout(null);
     return {
-      passSingle: { ...DEFAULT_WM_CONFIG.passSingle, ...(parsed.passSingle || {}) },
-      regFull: { ...DEFAULT_WM_CONFIG.regFull, ...(parsed.regFull || {}) }
+      passSingle: {
+        xPct: layout.watermark.xPct,
+        yPct: layout.watermark.yPct,
+        widthPct: layout.watermark.widthPct,
+        opacity: layout.watermark.opacity
+      },
+      regFull: {
+        xPct: layout.regFull.xPct,
+        yPct: layout.regFull.yPct,
+        widthPct: layout.regFull.widthPct,
+        opacity: layout.regFull.opacity
+      }
     };
   } catch {
     return DEFAULT_WM_CONFIG;
@@ -200,20 +252,28 @@ export async function renderBrandedQrCanvas({
   subline = '',
   codeText = '',
   footerNote = '',
-  wmConfig: wmOverride = null
+  wmConfig: wmOverride = null,
+  passLayout: layoutOverride = null
 }) {
   if (!qrSrc) return null;
   const theme = customTheme || getCategoryPassTheme(category);
-  const wm = wmOverride || getSavedWatermarkConfig();
+  const layout = mergePassLayout(layoutOverride || branding.passLayout || null);
+  if (wmOverride?.passSingle) {
+    layout.watermark = { ...layout.watermark, ...wmOverride.passSingle };
+  }
 
+  // Render at 2x HD (1600 x 2240) using an 800 x 1120 logical coordinate space
   const W = 800;
   const H = 1120;
+  const SCALE = 2;
   const canvas = document.createElement('canvas');
-  canvas.width = W;
-  canvas.height = H;
+  canvas.width = W * SCALE;
+  canvas.height = H * SCALE;
   const ctx = canvas.getContext('2d');
+  ctx.scale(SCALE, SCALE);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
 
-  // Load Logos + QR upfront
   const spandanaSrc = branding.spandanaLogo === '/exhibition/spandana-logo.png'
     ? '/exhibition/spandana-logo-blue.png'
     : (branding.spandanaLogo || '/exhibition/spandana-logo-blue.png');
@@ -226,11 +286,9 @@ export async function renderBrandedQrCanvas({
     loadImg(spandanaSrc)
   ]);
 
-  // Outer category-tinted frame
   ctx.fillStyle = theme.tintBg;
   ctx.fillRect(0, 0, W, H);
 
-  // Colored accent frame around card
   drawRoundRect(ctx, 20, 20, W - 40, H - 40, 24);
   ctx.fillStyle = '#ffffff';
   ctx.fill();
@@ -238,102 +296,117 @@ export async function renderBrandedQrCanvas({
   ctx.lineWidth = 6;
   ctx.stroke();
 
-  // Clip interior & draw SINGLE unified Swagatham logo + text watermark centered behind QR
+  const innerW = W - 46;
+  const innerH = H - 46;
+
+  // Clip interior & draw Swagatham Watermark
   ctx.save();
-  drawRoundRect(ctx, 23, 23, W - 46, H - 46, 20);
+  drawRoundRect(ctx, 23, 23, innerW, innerH, 20);
   ctx.clip();
-  if (swFullImg && wm.passSingle.opacity > 0) {
-    const sW = (W - 46) * (wm.passSingle.widthPct / 100);
+  if (swFullImg && layout.watermark.visible !== false && layout.watermark.opacity > 0) {
+    const sW = innerW * (layout.watermark.widthPct / 100);
     const sH = sW * (swFullImg.height / swFullImg.width);
-    const sX = 23 + (W - 46) * (wm.passSingle.xPct / 100) - sW / 2;
-    const sY = 23 + (H - 46) * (wm.passSingle.yPct / 100) - sH / 2;
+    const sX = 23 + innerW * (layout.watermark.xPct / 100) - sW / 2;
+    const sY = 23 + innerH * (layout.watermark.yPct / 100) - sH / 2;
     ctx.save();
-    ctx.globalAlpha = wm.passSingle.opacity;
+    ctx.globalAlpha = layout.watermark.opacity;
     ctx.drawImage(swFullImg, sX, sY, sW, sH);
     ctx.restore();
   }
   ctx.restore();
 
-  // Option 1 Top White Bar: Exact proportional match to Designer (height 90px on 800x1120 == 54px on 480x672)
-  const topBarH = 90;
+  // Top Header Strip + Accent Stripe
+  const topBarH = 96;
   ctx.save();
-  drawRoundRect(ctx, 23, 23, W - 46, topBarH, [20, 20, 0, 0]);
+  drawRoundRect(ctx, 23, 23, innerW, topBarH, [20, 20, 0, 0]);
   ctx.clip();
   ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
-  ctx.fillRect(23, 23, W - 46, topBarH);
+  ctx.fillRect(23, 23, innerW, topBarH);
   ctx.restore();
 
-  if (orgImg) {
-    drawContain(ctx, orgImg, W / 2 - 75, 44, 180, 47);
-    ctx.strokeStyle = '#cbd5e1';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(W / 2 + 32, 48);
-    ctx.lineTo(W / 2 + 32, 88);
-    ctx.stroke();
-    ctx.textAlign = 'left';
-    ctx.fillStyle = theme.start;
-    ctx.font = 'bold 22px sans-serif';
-    ctx.fillText('Expo 2027', W / 2 + 48, 76);
+  if (orgImg && layout.orgLogo.visible !== false) {
+    const orgCx = 23 + innerW * (layout.orgLogo.xPct / 100);
+    const orgCy = 23 + innerH * (layout.orgLogo.yPct / 100);
+    const orgW = innerW * (layout.orgLogo.widthPct / 100);
+    drawContain(ctx, orgImg, orgCx, orgCy, orgW, 73);
+  }
+  if (layout.eventTag.visible !== false) {
+    const tagText = layout.eventTag.text || 'Expo 2027';
+    const tagX = 23 + innerW * (layout.eventTag.xPct / 100);
+    const tagY = 23 + innerH * (layout.eventTag.yPct / 100);
+    ctx.save();
     ctx.textAlign = 'center';
-  } else {
-    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
     ctx.fillStyle = theme.start;
-    ctx.font = 'bold 26px sans-serif';
-    ctx.fillText('First Circle Expo 2027', W / 2, 78);
+    ctx.font = `bold ${Math.round(layout.eventTag.fontSize || 22)}px sans-serif`;
+    ctx.fillText(tagText, tagX, tagY);
+    ctx.restore();
   }
 
-  // Category-colored accent stripe directly under top bar
   const stripeGrad = ctx.createLinearGradient(23, 0, W - 23, 0);
   stripeGrad.addColorStop(0, theme.start);
   stripeGrad.addColorStop(1, theme.end);
   ctx.fillStyle = stripeGrad;
-  ctx.fillRect(23, 23 + topBarH, W - 46, 8);
+  ctx.fillRect(23, 23 + topBarH, innerW, 8);
 
-  // Headline & Category-colored Subline
+  // Visitor Name & Type
   ctx.textAlign = 'center';
-  if (headline) {
+  if (headline && layout.name.visible !== false) {
+    const nx = 23 + innerW * (layout.name.xPct / 100);
+    const ny = 23 + innerH * (layout.name.yPct / 100);
     ctx.fillStyle = '#0f172a';
-    ctx.font = 'bold 32px sans-serif';
-    ctx.fillText(headline, W / 2, 166);
+    ctx.font = `bold ${Math.round(layout.name.fontSize || 32)}px sans-serif`;
+    ctx.fillText(headline, nx, ny);
   }
-  if (subline) {
+  if (subline && layout.type.visible !== false) {
+    const txPos = 23 + innerW * (layout.type.xPct / 100);
+    const tyPos = 23 + innerH * (layout.type.yPct / 100);
     ctx.fillStyle = theme.accent;
-    ctx.font = 'bold 20px sans-serif';
-    ctx.fillText(subline, W / 2, 198);
+    ctx.font = `bold ${Math.round(layout.type.fontSize || 20)}px sans-serif`;
+    ctx.fillText(subline, txPos, tyPos);
   }
 
-  // QR Halo Box centered at exact 43% vertical coordinate matching Designer
-  const qrSize = 320;
-  const qrX = (W - qrSize) / 2;
-  const qrY = Math.round(23 + (H - 46) * 0.43 - qrSize / 2);
-  drawRoundRect(ctx, qrX - 16, qrY - 16, qrSize + 32, qrSize + 32, 20);
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
-  ctx.fill();
-  ctx.strokeStyle = theme.ring;
-  ctx.lineWidth = 4;
-  ctx.stroke();
+  // QR Code Box
+  if (qrImg && layout.qr.visible !== false) {
+    const qrSize = Math.round(innerW * ((layout.qr.sizePct || 42) / 100));
+    const qrCx = 23 + innerW * (layout.qr.xPct / 100);
+    const qrCy = 23 + innerH * (layout.qr.yPct / 100);
+    const qrX = Math.round(qrCx - qrSize / 2);
+    const qrY = Math.round(qrCy - qrSize / 2);
 
-  drawRoundRect(ctx, qrX - 8, qrY - 8, qrSize + 16, qrSize + 16, 12);
-  ctx.fillStyle = '#ffffff';
-  ctx.fill();
-  ctx.strokeStyle = theme.accent;
-  ctx.lineWidth = 3;
-  ctx.stroke();
+    drawRoundRect(ctx, qrX - 16, qrY - 16, qrSize + 32, qrSize + 32, 20);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+    ctx.fill();
+    ctx.strokeStyle = theme.ring;
+    ctx.lineWidth = 4;
+    ctx.stroke();
 
-  if (qrImg) ctx.drawImage(qrImg, qrX, qrY, qrSize, qrSize);
+    drawRoundRect(ctx, qrX - 8, qrY - 8, qrSize + 16, qrSize + 16, 12);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.strokeStyle = theme.accent;
+    ctx.lineWidth = 3;
+    ctx.stroke();
 
-  // Express / Group / Stall Code pill matching Designer bottom spacing
-  if (codeText) {
-    drawRoundRect(ctx, 88, 924, W - 176, 62, 14);
+    ctx.drawImage(qrImg, qrX, qrY, qrSize, qrSize);
+  }
+
+  // Express / Group / Stall Code pill
+  if (codeText && layout.codeBox.visible !== false) {
+    const boxW = innerW * ((layout.codeBox.widthPct || 82) / 100);
+    const boxCx = 23 + innerW * (layout.codeBox.xPct / 100);
+    const boxCy = 23 + innerH * (layout.codeBox.yPct / 100);
+    drawRoundRect(ctx, boxCx - boxW / 2, boxCy - 31, boxW, 62, 14);
     ctx.fillStyle = 'rgba(248, 250, 252, 0.88)';
     ctx.fill();
     ctx.strokeStyle = theme.ring;
     ctx.lineWidth = 2.5;
     ctx.stroke();
     ctx.fillStyle = theme.start;
-    ctx.font = 'bold 28px monospace';
-    ctx.fillText(codeText, W / 2, 965);
+    ctx.font = `bold ${Math.round(layout.codeBox.fontSize || 28)}px monospace`;
+    ctx.textBaseline = 'middle';
+    ctx.fillText(codeText, boxCx, boxCy);
+    ctx.textBaseline = 'alphabetic';
   }
   if (footerNote) {
     ctx.fillStyle = '#475569';
@@ -341,13 +414,13 @@ export async function renderBrandedQrCanvas({
     wrapCenterText(ctx, footerNote, W / 2, 995, W - 120, 20);
   }
 
-  // Slim 2-Logo Micro Footer: Exact proportional match to Designer (77px tall, 43px/45px logos)
-  const footH = 77;
+  // Slim 2-Logo Micro Footer: Spoorthy Group + Powered by Spandana
+  const footH = 84;
   ctx.save();
-  drawRoundRect(ctx, 23, H - 23 - footH, W - 46, footH, [0, 0, 20, 20]);
+  drawRoundRect(ctx, 23, H - 23 - footH, innerW, footH, [0, 0, 20, 20]);
   ctx.clip();
   ctx.fillStyle = 'rgba(255, 255, 255, 0.90)';
-  ctx.fillRect(23, H - 23 - footH, W - 46, footH);
+  ctx.fillRect(23, H - 23 - footH, innerW, footH);
   ctx.restore();
 
   ctx.strokeStyle = '#e2e8f0';
@@ -357,12 +430,22 @@ export async function renderBrandedQrCanvas({
   ctx.lineTo(W - 23, H - 23 - footH);
   ctx.stroke();
 
-  if (spoorthyImg) drawContain(ctx, spoorthyImg, 118, H - 23 - footH + 16, 130, 44);
+  if (spoorthyImg && layout.spoorthyLogo.visible !== false) {
+    const spX = 23 + innerW * (layout.spoorthyLogo.xPct / 100);
+    const spY = 23 + innerH * (layout.spoorthyLogo.yPct / 100);
+    const spW = innerW * (layout.spoorthyLogo.widthPct / 100);
+    drawContain(ctx, spoorthyImg, spX, spY, spW, 65);
+  }
   ctx.textAlign = 'center';
   ctx.fillStyle = '#64748b';
   ctx.font = 'bold 13px sans-serif';
-  ctx.fillText('POWERED BY', W / 2, H - 23 - footH + 44);
-  if (spImg) drawContain(ctx, spImg, W - 122, H - 23 - footH + 16, 140, 45);
+  ctx.fillText('POWERED BY', W / 2, H - 23 - footH + 48);
+  if (spImg && layout.spandanaLogo.visible !== false) {
+    const sX = 23 + innerW * (layout.spandanaLogo.xPct / 100);
+    const sY = 23 + innerH * (layout.spandanaLogo.yPct / 100);
+    const sW = innerW * (layout.spandanaLogo.widthPct / 100);
+    drawContain(ctx, spImg, sX, sY, sW, 67);
+  }
 
   return canvas;
 }
@@ -397,13 +480,10 @@ export async function shareColoredPassOnWhatsApp({
   if (!blob) return { status: 'BLOB_FAILED' };
 
   const catLabel = String(category || 'VISITOR').replace(/_/g, ' ');
-  const caption = lang === 'kn'
-    ? `First Circle Expo 2027 • ${visitorName} (${catLabel})\nExpress Code: ${expressCode}${sharePin ? ` | Stall PIN: ${sharePin}` : ''}`
-    : `First Circle Expo 2027 • ${visitorName} (${catLabel})\nExpress Code: ${expressCode}${sharePin ? ` | Stall PIN: ${sharePin}` : ''}`;
+  const caption = `First Circle Expo 2027 • ${visitorName} (${catLabel})\nExpress Code: ${expressCode}${sharePin ? ` | Stall PIN: ${sharePin}` : ''}`;
 
   const file = new File([blob], filename, { type: 'image/png' });
 
-  // 1. Mobile & native Web Share API supporting image files (attaches Colored PNG straight to WhatsApp)
   if (typeof navigator !== 'undefined' && navigator.canShare && navigator.canShare({ files: [file] })) {
     try {
       await navigator.share({ files: [file], title: `${visitorName} - Expo 2027 Pass`, text: caption });
@@ -413,7 +493,6 @@ export async function shareColoredPassOnWhatsApp({
     }
   }
 
-  // 2. Desktop fallback: Copy Colored PNG image to clipboard + download PNG + open WhatsApp chat
   let copiedImage = false;
   try {
     if (typeof navigator !== 'undefined' && navigator.clipboard && typeof window.ClipboardItem !== 'undefined') {
@@ -456,13 +535,15 @@ export function BrandedQrCard({
     ? '/exhibition/spandana-logo-blue.png'
     : (branding.spandanaLogo || '/exhibition/spandana-logo-blue.png');
 
-  const wm = getSavedWatermarkConfig();
+  const layout = mergePassLayout(branding.passLayout || null);
   const resolvedAccent = accentColor || theme.accent;
   const resolvedGradient = headerGradient || (category ? theme.gradient : 'linear-gradient(135deg, #0f766e 0%, #1e3a8a 100%)');
 
+  const cqw = (pxOn800) => `${((pxOn800 / 800) * 100).toFixed(2)}cqw`;
+  const renderChildrenInsideCard = Boolean(children && !codeText);
+
   return (
     <div style={{
-      position: 'relative',
       background: '#ffffff',
       color: '#0f172a',
       borderRadius: '18px',
@@ -471,129 +552,267 @@ export function BrandedQrCard({
       boxShadow: 'var(--shadow-lg)',
       textAlign: 'center'
     }}>
-      {/* Single Unified Swagatham Watermark (Logo + Text as one image centered behind QR) */}
-      <img
-        src={swLogo}
-        alt=""
-        style={{
-          position: 'absolute',
-          left: `${wm.passSingle.xPct}%`,
-          top: `${wm.passSingle.yPct}%`,
-          transform: 'translate(-50%, -50%)',
-          width: `${wm.passSingle.widthPct}%`,
-          opacity: wm.passSingle.opacity,
-          pointerEvents: 'none',
-          zIndex: 0,
-          objectFit: 'contain'
-        }}
-      />
-
-      {/* Option 1 Clean White Top Strip: First Circle Logo | Expo 2027 */}
+      {/* Exact 800:1120 proportional stage matching Pass Designer & HD PNG export */}
       <div style={{
         position: 'relative',
-        zIndex: 1,
-        background: 'rgba(255,255,255,0.92)',
-        borderBottom: '1px solid #e2e8f0',
-        padding: '10px 16px',
-        display: 'flex',
-        justifyContent: 'center',
-        alignItems: 'center',
-        gap: '10px'
+        width: '100%',
+        aspectRatio: '800 / 1120',
+        containerType: 'inline-size',
+        overflow: 'hidden'
       }}>
-        <img
-          src={orgLogo}
-          alt={branding.organizerName || 'First Circle'}
-          style={{ height: '32px', maxWidth: '150px', objectFit: 'contain' }}
-        />
-        <span style={{
-          fontSize: '13.5px',
-          fontWeight: 800,
-          color: category ? theme.start : '#1e3a8a',
-          borderLeft: '1.5px solid #cbd5e1',
-          paddingLeft: '10px',
-          whiteSpace: 'nowrap'
-        }}>
-          Expo 2027
-        </span>
-      </div>
-
-      {/* Category-Colored Accent Stripe */}
-      <div style={{ position: 'relative', zIndex: 1, height: '5px', background: resolvedGradient }} />
-
-      {/* Center QR & Visitor Details */}
-      <div style={{ position: 'relative', zIndex: 1, padding: '12px 18px 14px' }}>
-        {headline && <h2 style={{ margin: '2px 0 4px', fontSize: '20px', fontWeight: 800, color: '#0f172a' }}>{headline}</h2>}
-        {(badgeText || category) && (
-          <div style={{ marginBottom: '4px' }}>
-            <span style={{
-              display: 'inline-block',
-              background: theme.badgeBg,
-              color: theme.badgeText,
-              border: `1px solid ${theme.ring}`,
-              padding: '2px 11px',
-              borderRadius: '999px',
-              fontSize: '11px',
-              fontWeight: 800,
-              letterSpacing: '0.6px',
-              textTransform: 'uppercase'
-            }}>
-              {badgeText || theme.label}
-            </span>
-          </div>
+        {/* Single Unified Swagatham Watermark */}
+        {layout.watermark.visible !== false && (
+          <img
+            src={swLogo}
+            alt=""
+            style={{
+              position: 'absolute',
+              left: `${layout.watermark.xPct}%`,
+              top: `${layout.watermark.yPct}%`,
+              transform: 'translate(-50%, -50%)',
+              width: `${layout.watermark.widthPct}%`,
+              opacity: layout.watermark.opacity,
+              pointerEvents: 'none',
+              zIndex: 0,
+              objectFit: 'contain'
+            }}
+          />
         )}
-        {subline && <div style={{ fontSize: '12px', fontWeight: 600, color: '#475569', marginBottom: '8px' }}>{subline}</div>}
 
-        {qrSrc && (
-          <div style={{
-            display: 'inline-block',
-            padding: '8px',
-            background: '#ffffff',
-            borderRadius: '14px',
-            border: `2.5px solid ${resolvedAccent}`,
-            marginTop: '4px',
-            marginBottom: '92px',
-            boxShadow: '0 2px 10px rgba(15,23,42,0.06)'
+        {/* Top White Strip + Category Accent Stripe */}
+        <div style={{
+          position: 'absolute',
+          top: 0,
+          left: 0,
+          right: 0,
+          height: '9.2%',
+          background: 'rgba(255,255,255,0.92)',
+          borderBottom: '1px solid #e2e8f0',
+          zIndex: 2
+        }} />
+        <div style={{
+          position: 'absolute',
+          top: '9.2%',
+          left: 0,
+          right: 0,
+          height: '0.7%',
+          background: resolvedGradient,
+          zIndex: 3
+        }} />
+
+        {/* First Circle / Organizer Logo */}
+        {layout.orgLogo.visible !== false && (
+          <img
+            src={orgLogo}
+            alt={branding.organizerName || 'First Circle'}
+            style={{
+              position: 'absolute',
+              left: `${layout.orgLogo.xPct}%`,
+              top: `${layout.orgLogo.yPct}%`,
+              transform: 'translate(-50%, -50%)',
+              width: `${layout.orgLogo.widthPct}%`,
+              maxHeight: '8.5%',
+              objectFit: 'contain',
+              zIndex: 4
+            }}
+          />
+        )}
+
+        {/* Expo Tag */}
+        {layout.eventTag.visible !== false && (
+          <span style={{
+            position: 'absolute',
+            left: `${layout.eventTag.xPct}%`,
+            top: `${layout.eventTag.yPct}%`,
+            transform: 'translate(-50%, -50%)',
+            fontSize: cqw(layout.eventTag.fontSize || 22),
+            fontWeight: 800,
+            color: category ? theme.start : '#1e3a8a',
+            whiteSpace: 'nowrap',
+            zIndex: 4
           }}>
-            <img src={qrSrc} alt="Exhibition QR Code" style={{ width: '184px', height: '184px', display: 'block', borderRadius: '8px', background: '#fff', padding: '3px' }} />
+            {layout.eventTag.text || 'Expo 2027'}
+          </span>
+        )}
+
+        {/* Visitor Name */}
+        {headline && layout.name.visible !== false && (
+          <div style={{
+            position: 'absolute',
+            left: `${layout.name.xPct}%`,
+            top: `${layout.name.yPct}%`,
+            transform: 'translate(-50%, -50%)',
+            width: '90%',
+            fontSize: cqw(layout.name.fontSize || 32),
+            fontWeight: 800,
+            color: '#0f172a',
+            lineHeight: 1.15,
+            zIndex: 5
+          }}>
+            {headline}
           </div>
         )}
 
-        {codeText && (
-          <div style={{ marginTop: '4px', fontSize: '24px', fontWeight: 900, fontFamily: 'var(--font-mono)', color: category ? theme.start : '#1e3a8a' }}>
+        {/* Type / Category Badge & Subline */}
+        {layout.type.visible !== false && (badgeText || category || subline) && (
+          <div style={{
+            position: 'absolute',
+            left: `${layout.type.xPct}%`,
+            top: `${layout.type.yPct}%`,
+            transform: 'translate(-50%, -50%)',
+            width: '92%',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: '0.6cqw',
+            zIndex: 5
+          }}>
+            {(badgeText || category) && (
+              <span style={{
+                display: 'inline-block',
+                background: theme.badgeBg,
+                color: theme.badgeText,
+                border: `1px solid ${theme.ring}`,
+                padding: '0.4cqw 1.6cqw',
+                borderRadius: '999px',
+                fontSize: cqw(Math.max(14, (layout.type.fontSize || 20) - 2)),
+                fontWeight: 800,
+                letterSpacing: '0.5px',
+                textTransform: 'uppercase',
+                whiteSpace: 'nowrap'
+              }}>
+                {badgeText || theme.label}
+              </span>
+            )}
+            {subline && (
+              <div style={{
+                fontSize: cqw(layout.type.fontSize || 20),
+                fontWeight: 600,
+                color: '#475569',
+                lineHeight: 1.25
+              }}>
+                {subline}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* QR Code Box */}
+        {qrSrc && layout.qr.visible !== false && (
+          <div style={{
+            position: 'absolute',
+            left: `${layout.qr.xPct}%`,
+            top: `${layout.qr.yPct}%`,
+            transform: 'translate(-50%, -50%)',
+            width: `${layout.qr.sizePct || 42}%`,
+            aspectRatio: '1 / 1',
+            padding: '1.2cqw',
+            background: '#ffffff',
+            borderRadius: '2cqw',
+            border: `2.5px solid ${resolvedAccent}`,
+            boxShadow: '0 2px 10px rgba(15,23,42,0.08)',
+            zIndex: 4
+          }}>
+            <img src={qrSrc} alt="Exhibition QR Code" style={{ width: '100%', height: '100%', display: 'block', borderRadius: '1cqw', background: '#fff' }} />
+          </div>
+        )}
+
+        {/* Express Code Pill OR Embedded Smart Pass Code/PIN Grid */}
+        {codeText && layout.codeBox.visible !== false && (
+          <div style={{
+            position: 'absolute',
+            left: `${layout.codeBox.xPct}%`,
+            top: `${layout.codeBox.yPct}%`,
+            transform: 'translate(-50%, -50%)',
+            width: `${layout.codeBox.widthPct || 84}%`,
+            background: 'rgba(248, 250, 252, 0.90)',
+            border: `1.5px solid ${theme.ring}`,
+            borderRadius: '1.5cqw',
+            padding: '0.9cqw 1.5cqw',
+            fontSize: cqw(layout.codeBox.fontSize || 28),
+            fontWeight: 900,
+            fontFamily: 'var(--font-mono)',
+            color: category ? theme.start : '#1e3a8a',
+            whiteSpace: 'nowrap',
+            zIndex: 5
+          }}>
             {codeText}
           </div>
         )}
 
-        {children && <div style={{ marginTop: '4px' }}>{children}</div>}
-      </div>
+        {renderChildrenInsideCard && layout.codeBox.visible !== false && (
+          <div style={{
+            position: 'absolute',
+            left: `${layout.codeBox.xPct}%`,
+            top: `${layout.codeBox.yPct}%`,
+            transform: 'translate(-50%, -50%)',
+            width: '92%',
+            zIndex: 5
+          }}>
+            {children}
+          </div>
+        )}
 
-      {/* Slim 2-Logo Micro Footer: Spoorthy + Powered by Spandana */}
-      <div style={{
-        position: 'relative',
-        zIndex: 1,
-        background: 'rgba(255,255,255,0.84)',
-        borderTop: '1px solid #e2e8f0',
-        padding: '8px 16px',
-        display: 'flex',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        gap: '10px',
-        flexWrap: 'wrap'
-      }}>
-        <div style={{ display: 'flex', alignItems: 'center' }}>
+        {/* Slim 2-Logo Micro Footer: Spoorthy Group + Powered by Spandana */}
+        <div style={{
+          position: 'absolute',
+          bottom: 0,
+          left: 0,
+          right: 0,
+          height: '8.2%',
+          background: 'rgba(255,255,255,0.90)',
+          borderTop: '1px solid #e2e8f0',
+          display: 'flex',
+          justifyContent: 'center',
+          alignItems: 'center',
+          zIndex: 2
+        }}>
+          <span style={{ fontSize: cqw(13), fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.8px' }}>
+            Powered by
+          </span>
+        </div>
+
+        {layout.spoorthyLogo.visible !== false && (
           <img
             src={branding.partnerLogo || '/exhibition/spoorthy-logo.png'}
-            alt="Spoorthy Integrated Solutions"
-            style={{ height: '25px', maxWidth: '120px', objectFit: 'contain' }}
+            alt="Spoorthy Group"
+            style={{
+              position: 'absolute',
+              left: `${layout.spoorthyLogo.xPct}%`,
+              top: `${layout.spoorthyLogo.yPct}%`,
+              transform: 'translate(-50%, -50%)',
+              width: `${layout.spoorthyLogo.widthPct}%`,
+              maxHeight: '7.5%',
+              objectFit: 'contain',
+              zIndex: 4
+            }}
           />
-        </div>
-        <div style={{ fontSize: '8.5px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.8px' }}>
-          Powered by
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center' }}>
-          <img src={spLogo} alt="Spandana Innovative Technologies" style={{ height: '26px', maxWidth: '130px', objectFit: 'contain' }} />
-        </div>
+        )}
+
+        {layout.spandanaLogo.visible !== false && (
+          <img
+            src={spLogo}
+            alt="Spandana Innovative Technologies"
+            style={{
+              position: 'absolute',
+              left: `${layout.spandanaLogo.xPct}%`,
+              top: `${layout.spandanaLogo.yPct}%`,
+              transform: 'translate(-50%, -50%)',
+              width: `${layout.spandanaLogo.widthPct}%`,
+              maxHeight: '7.5%',
+              objectFit: 'contain',
+              zIndex: 4
+            }}
+          />
+        )}
       </div>
+
+      {/* Extra children (e.g. Group Pass slot counter bar) rendered cleanly below when codeText is also shown */}
+      {children && codeText && (
+        <div style={{ padding: '10px 14px 12px', borderTop: '1px solid #e2e8f0', background: '#ffffff' }}>
+          {children}
+        </div>
+      )}
     </div>
   );
 }

@@ -11,13 +11,20 @@ import {
   saveExSession
 } from './exhibitionApi.js';
 import { QrScannerBox } from './QrScanner.jsx';
-import { BrandedQrCard, downloadBrandedQrPng, getCategoryPassTheme, shareColoredPassOnWhatsApp } from './BrandedQrCard.jsx';
+import { BrandedQrCard, DEFAULT_PASS_LAYOUT, downloadBrandedQrPng, getCategoryPassTheme, mergePassLayout, shareColoredPassOnWhatsApp } from './BrandedQrCard.jsx';
 import {
   buildGroupWhatsAppShareUrl,
   CATEGORY_LABELS_I18N,
   tx,
   useVoiceFill
 } from './exhibitionI18nVoice.js';
+import { DistrictTalukFields } from './DistrictTalukFields.jsx';
+import { ClearBtn, VisitingCardOcrBar } from './VisitingCardOcrBar.jsx';
+
+const INITIAL_ASSISTED_FORM = {
+  name: '', mobile: '', email: '', company: '', designation: '', district: '', taluk: '', category: 'GENERAL',
+  consent_entry: false, consent_exhibitor: false, consent_updates: false
+};
 
 function ExhibitionLogin({ onLogin, onBackToCore, initialErr = '' }) {
   const [username, setUsername] = useState('');
@@ -112,12 +119,14 @@ export function ExhibitionConsole({ onExitToCore }) {
 
   // Assisted Registration State
   const [deskLang, setDeskLang] = useState('en');
-  const [assistedForm, setAssistedForm] = useState({
-    name: '', mobile: '', email: '', company: '', category: 'GENERAL',
-    consent_entry: false, consent_exhibitor: false, consent_updates: false
-  });
+  const [assistedForm, setAssistedForm] = useState(INITIAL_ASSISTED_FORM);
   const [assistedMsg, setAssistedMsg] = useState('');
   const [assistedResult, setAssistedResult] = useState(null);
+
+  const clearAssistedForm = useCallback(() => {
+    setAssistedForm(INITIAL_ASSISTED_FORM);
+    setAssistedMsg('');
+  }, []);
 
   const handleDeskVoiceFill = useCallback((patch) => {
     if (!patch || Object.keys(patch).length === 0) return;
@@ -177,6 +186,8 @@ export function ExhibitionConsole({ onExitToCore }) {
     public_base_url: ''
   });
   const [masterMsg, setMasterMsg] = useState('');
+  const [passLayout, setPassLayout] = useState(() => mergePassLayout(null));
+  const [layoutMsg, setLayoutMsg] = useState('');
 
   // Public Pre-Registration QR Generator Modal State
   const [preRegModalOpen, setPreRegModalOpen] = useState(false);
@@ -258,6 +269,7 @@ export function ExhibitionConsole({ onExitToCore }) {
       banner_image: activeEvent.banner_image || '/exhibition/first-circle-expo-2027-banner.jpg',
       public_base_url: activeEvent.public_base_url || ''
     });
+    setPassLayout(mergePassLayout(activeEvent.branding?.passLayout || null));
   }, [activeEvent?.id, events.length]);
 
   useEffect(() => {
@@ -452,7 +464,7 @@ export function ExhibitionConsole({ onExitToCore }) {
         passUrl
       });
       setAssistedMsg(`Checked in ${submittedSnapshot.name}! Express Code: ${res.expressCode} | Stall Share PIN: ${res.sharePin}`);
-      setAssistedForm({ name: '', mobile: '', email: '', company: '', category: 'GENERAL', consent_entry: false, consent_exhibitor: false, consent_updates: false });
+      setAssistedForm({ name: '', mobile: '', email: '', company: '', designation: '', district: '', taluk: '', category: 'GENERAL', consent_entry: false, consent_exhibitor: false, consent_updates: false });
       loadGateFeed();
       if (tab === 'vip') loadVipGuests();
     } catch (err) {
@@ -799,6 +811,11 @@ export function ExhibitionConsole({ onExitToCore }) {
                   {deskVoice.voiceError && <div style={{ marginTop: '4px', fontSize: '11px', color: '#b45309' }}>{deskVoice.voiceError}</div>}
                 </div>
 
+                {/* Visiting Card OCR Quick Bar */}
+                <div style={{ marginBottom: '12px' }}>
+                  <VisitingCardOcrBar lang={deskLang} onFill={handleDeskVoiceFill} onClear={clearAssistedForm} />
+                </div>
+
                 {assistedMsg && (
                   <div className={`alert-box ${assistedMsg.startsWith('Error') ? 'alert-error' : 'alert-success'}`} style={{ marginBottom: '10px', fontSize: '12px' }}>
                     <div>{assistedMsg}</div>
@@ -858,6 +875,7 @@ export function ExhibitionConsole({ onExitToCore }) {
                       <label className="form-label">{tx(deskLang, 'fullName')} *</label>
                       <div style={{ display: 'flex', gap: '4px' }}>
                         <input required className="form-control" placeholder={tx(deskLang, 'fullNamePh')} value={assistedForm.name} onChange={e => setAssistedForm(p => ({ ...p, name: e.target.value }))} />
+                        <ClearBtn visible={Boolean(assistedForm.name)} onClick={() => setAssistedForm(p => ({ ...p, name: '' }))} />
                         {deskVoice.isSupported && (
                           <button type="button" className="btn-secondary" style={{ padding: '0 9px', flexShrink: 0 }} title="Speak Name" onClick={() => deskVoice.listeningField === 'name' ? deskVoice.stopListening() : deskVoice.startListening('name')}>
                             {deskVoice.listeningField === 'name' ? '🔴' : '🎤'}
@@ -869,6 +887,7 @@ export function ExhibitionConsole({ onExitToCore }) {
                       <label className="form-label">{tx(deskLang, 'mobileLabel')} *</label>
                       <div style={{ display: 'flex', gap: '4px' }}>
                         <input required maxLength={10} className="form-control" placeholder={tx(deskLang, 'mobilePh')} value={assistedForm.mobile} onChange={e => setAssistedForm(p => ({ ...p, mobile: e.target.value.replace(/\D/g, '').slice(0, 10) }))} />
+                        <ClearBtn visible={Boolean(assistedForm.mobile)} onClick={() => setAssistedForm(p => ({ ...p, mobile: '' }))} />
                         {deskVoice.isSupported && (
                           <button type="button" className="btn-secondary" style={{ padding: '0 9px', flexShrink: 0 }} title="Speak Mobile" onClick={() => deskVoice.listeningField === 'mobile' ? deskVoice.stopListening() : deskVoice.startListening('mobile')}>
                             {deskVoice.listeningField === 'mobile' ? '🔴' : '🎤'}
@@ -880,6 +899,7 @@ export function ExhibitionConsole({ onExitToCore }) {
                       <label className="form-label">{tx(deskLang, 'companyLabel')}</label>
                       <div style={{ display: 'flex', gap: '4px' }}>
                         <input className="form-control" placeholder={tx(deskLang, 'companyPh')} value={assistedForm.company} onChange={e => setAssistedForm(p => ({ ...p, company: e.target.value }))} />
+                        <ClearBtn visible={Boolean(assistedForm.company)} onClick={() => setAssistedForm(p => ({ ...p, company: '' }))} />
                         {deskVoice.isSupported && (
                           <button type="button" className="btn-secondary" style={{ padding: '0 9px', flexShrink: 0 }} title="Speak Company" onClick={() => deskVoice.listeningField === 'company' ? deskVoice.stopListening() : deskVoice.startListening('company')}>
                             {deskVoice.listeningField === 'company' ? '🔴' : '🎤'}
@@ -895,6 +915,20 @@ export function ExhibitionConsole({ onExitToCore }) {
                         ))}
                       </select>
                     </div>
+                    <div className="form-group">
+                      <label className="form-label">{tx(deskLang, 'designationLabel')}</label>
+                      <div style={{ display: 'flex', gap: '4px' }}>
+                        <input className="form-control" placeholder={tx(deskLang, 'designationPh')} value={assistedForm.designation} onChange={e => setAssistedForm(p => ({ ...p, designation: e.target.value }))} />
+                        <ClearBtn visible={Boolean(assistedForm.designation)} onClick={() => setAssistedForm(p => ({ ...p, designation: '' }))} />
+                      </div>
+                    </div>
+                    <DistrictTalukFields
+                      lang={deskLang}
+                      district={assistedForm.district}
+                      taluk={assistedForm.taluk}
+                      onChangeDistrict={district => setAssistedForm(p => ({ ...p, district }))}
+                      onChangeTaluk={taluk => setAssistedForm(p => ({ ...p, taluk }))}
+                    />
                   </div>
                   <label style={{ display: 'flex', gap: '8px', fontSize: '12px', cursor: 'pointer' }}>
                     <input type="checkbox" checked={assistedForm.consent_entry} onChange={e => setAssistedForm(p => ({ ...p, consent_entry: e.target.checked }))} />
@@ -904,7 +938,12 @@ export function ExhibitionConsole({ onExitToCore }) {
                     <input type="checkbox" checked={assistedForm.consent_exhibitor} onChange={e => setAssistedForm(p => ({ ...p, consent_exhibitor: e.target.checked }))} />
                     <span>{deskLang === 'kn' ? '[ಐಚ್ಛಿಕ] ಪ್ರದರ್ಶಕರ ಸ್ಟಾಲ್ ಸಂಪರ್ಕ ಹಂಚಿಕೆಗೆ ಸಮ್ಮತಿ' : '[Optional] Visitor opted in to exhibitor networking'}</span>
                   </label>
-                  <button type="submit" className="btn-primary">{tx(deskLang, 'assistedBtn')}</button>
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                    <button type="submit" className="btn-primary" style={{ flex: '1 1 200px' }}>{tx(deskLang, 'assistedBtn')}</button>
+                    <button type="button" className="btn-secondary" style={{ color: '#b91c1c', borderColor: '#fecaca', background: '#fef2f2' }} onClick={clearAssistedForm}>
+                      {tx(deskLang, 'clearFormBtn')}
+                    </button>
+                  </div>
                 </form>
               </div>
             </div>
@@ -1076,7 +1115,10 @@ export function ExhibitionConsole({ onExitToCore }) {
                       <tr key={g.id}>
                         <td><code>{g.express_code}</code></td>
                         <td><strong>{g.name}</strong><div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{g.mobile_masked}</div></td>
-                        <td>{g.company || '-'} {g.designation ? `(${g.designation})` : ''}</td>
+                        <td>
+                          {g.company || '-'} {g.designation ? `(${g.designation})` : ''}
+                          {(g.taluk || g.district) && <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{[g.taluk, g.district].filter(Boolean).join(', ')}</div>}
+                        </td>
                         <td><span className="badge badge-pending">{g.category}</span></td>
                         <td>{g.entry_status} ({g.entry_count}x)</td>
                         <td>
@@ -1194,7 +1236,10 @@ export function ExhibitionConsole({ onExitToCore }) {
                       <tr key={l.id}>
                         <td><strong>{l.name}</strong><div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{l.express_code || ''}</div></td>
                         <td>{l.mobile || '-'}<div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{l.email || ''}</div></td>
-                        <td>{l.company || '-'} {l.designation ? `• ${l.designation}` : ''}</td>
+                        <td>
+                          {l.company || '-'} {l.designation ? `• ${l.designation}` : ''}
+                          {(l.taluk || l.district) && <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{[l.taluk, l.district].filter(Boolean).join(', ')}</div>}
+                        </td>
                         <td><span style={{ fontSize: '11px' }}>{l.capture_mode}</span></td>
                         <td>
                           {l.lead_status === 'CONSENT_WITHDRAWN' ? (
@@ -1438,7 +1483,7 @@ export function ExhibitionConsole({ onExitToCore }) {
               <div style={{ overflowX: 'auto' }}>
                 <table className="data-table">
                   <thead>
-                    <tr><th>Code</th><th>Name</th><th>Mobile (Masked)</th><th>Company</th><th>Type</th><th>Status</th><th>Entries</th></tr>
+                    <tr><th>Code</th><th>Name</th><th>Mobile (Masked)</th><th>Company / Title</th><th>District / Taluk</th><th>Type</th><th>Status</th><th>Entries</th></tr>
                   </thead>
                   <tbody>
                     {visitorsList.map(v => (
@@ -1446,7 +1491,11 @@ export function ExhibitionConsole({ onExitToCore }) {
                         <td><code>{v.express_code}</code></td>
                         <td><strong>{v.name}</strong></td>
                         <td>{v.mobile_masked}</td>
-                        <td>{v.company || '-'}</td>
+                        <td>
+                          {v.company || '-'}
+                          {v.designation && <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{v.designation}</div>}
+                        </td>
+                        <td>{[v.taluk, v.district].filter(Boolean).join(', ') || '-'}</td>
                         <td>{v.registration_type} ({v.category})</td>
                         <td><span className={`badge ${v.dpdp_erased ? 'badge-rejected' : 'badge-approved'}`}>{v.dpdp_erased ? 'DPDP ERASED' : v.entry_status}</span></td>
                         <td>{v.entry_count}</td>
@@ -1566,16 +1615,108 @@ export function ExhibitionConsole({ onExitToCore }) {
                     <button type="submit" className="btn-primary">💾 Save Exhibition Master Data</button>
                   )}
                   <a
+                    href="/exhibition/presentation.html#edit-pass"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="btn-secondary"
+                    style={{ textDecoration: 'none', fontSize: '12px' }}
+                  >
+                    ✏️ Presentation Pass Studio
+                  </a>
+                  <a
                     href="/exhibition/pass-designer.html"
                     target="_blank"
                     rel="noreferrer"
                     className="btn-secondary"
                     style={{ textDecoration: 'none', fontSize: '12px' }}
                   >
-                    🎨 Watermark Studio (Drag &amp; Resize)
+                    🎨 Drag &amp; Resize Studio
                   </a>
                 </div>
               </form>
+
+              {/* Production Pass Element Resizer */}
+              <div style={{ marginTop: '16px', paddingTop: '14px', borderTop: '1px solid var(--border-color)' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', flexWrap: 'wrap', gap: '8px' }}>
+                  <h4 style={{ margin: 0, fontSize: '14px' }}>📐 Adjust QR Pass Elements (Production)</h4>
+                  {layoutMsg && <span style={{ fontSize: '11.5px', fontWeight: 700, color: layoutMsg.startsWith('Error') ? '#dc2626' : '#059669' }}>{layoutMsg}</span>}
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '8px', fontSize: '11.5px' }}>
+                  {[
+                    { k: 'qr', prop: 'sizePct', label: 'QR Size %', min: 22, max: 62 },
+                    { k: 'orgLogo', prop: 'widthPct', label: 'First Circle Logo %', min: 14, max: 52 },
+                    { k: 'spoorthyLogo', prop: 'widthPct', label: 'Spoorthy Group %', min: 12, max: 40 },
+                    { k: 'spandanaLogo', prop: 'widthPct', label: 'Spandana Logo %', min: 12, max: 42 },
+                    { k: 'watermark', prop: 'widthPct', label: 'Watermark Size %', min: 30, max: 180 },
+                    { k: 'watermark', prop: 'opacity', label: 'Watermark Opacity %', min: 5, max: 90, pct: true },
+                    { k: 'name', prop: 'fontSize', label: 'Visitor Name Font', min: 20, max: 54 },
+                    { k: 'type', prop: 'fontSize', label: 'Visitor Type Font', min: 12, max: 34 }
+                  ].map(ctrl => {
+                    const rawVal = passLayout[ctrl.k]?.[ctrl.prop] ?? DEFAULT_PASS_LAYOUT[ctrl.k][ctrl.prop];
+                    const dispVal = ctrl.pct ? Math.round(rawVal * 100) : rawVal;
+                    return (
+                      <label key={`${ctrl.k}.${ctrl.prop}`} style={{ display: 'flex', flexDirection: 'column', gap: '3px', background: 'var(--bg-card-subtle)', padding: '7px 9px', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
+                        <span style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700 }}>
+                          <span>{ctrl.label}</span>
+                          <code>{dispVal}{ctrl.pct || ctrl.prop.endsWith('Pct') ? '%' : 'px'}</code>
+                        </span>
+                        <input
+                          type="range"
+                          min={ctrl.min}
+                          max={ctrl.max}
+                          value={dispVal}
+                          onChange={(e) => {
+                            const v = Number(e.target.value);
+                            setPassLayout(prev => ({
+                              ...prev,
+                              [ctrl.k]: { ...prev[ctrl.k], [ctrl.prop]: ctrl.pct ? Number((v / 100).toFixed(2)) : v }
+                            }));
+                          }}
+                        />
+                      </label>
+                    );
+                  })}
+                </div>
+                <div style={{ display: 'flex', gap: '8px', marginTop: '10px', flexWrap: 'wrap' }}>
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      style={{ fontSize: '12px' }}
+                      onClick={async () => {
+                        setLayoutMsg('');
+                        try {
+                          localStorage.setItem('swagatham_pass_layout_v1', JSON.stringify(passLayout));
+                          const res = await exApi(`/admin/pass-layout/${activeEvent.id}`, {
+                            method: 'PUT',
+                            body: JSON.stringify({ passLayout })
+                          });
+                          setLayoutMsg(res.message || 'Saved to production!');
+                          loadInitialData();
+                        } catch (err) {
+                          setLayoutMsg('Error: ' + err.message);
+                        }
+                      }}
+                    >
+                      🚀 Save Pass Layout to Production
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ fontSize: '12px' }}
+                    onClick={() => {
+                      const def = JSON.parse(JSON.stringify(DEFAULT_PASS_LAYOUT));
+                      setPassLayout(def);
+                      localStorage.removeItem('swagatham_pass_layout_v1');
+                      localStorage.removeItem('swagatham_wm_config_v2');
+                      setLayoutMsg('Reset to defaults (click Save to publish)');
+                    }}
+                  >
+                    ↺ Reset Layout
+                  </button>
+                </div>
+              </div>
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
@@ -1591,7 +1732,8 @@ export function ExhibitionConsole({ onExitToCore }) {
                     organizerName: masterForm.organizer_name,
                     organizerLogo: masterForm.organizer_logo,
                     swagathamLogo: masterForm.swagatham_logo,
-                    spandanaLogo: masterForm.spandana_logo
+                    spandanaLogo: masterForm.spandana_logo,
+                    passLayout
                   }}
                   category="DELEGATE"
                   badgeText="LIVE BRANDING PREVIEW"
@@ -2008,8 +2150,8 @@ export function ExhibitionConsole({ onExitToCore }) {
                 qrSrc={preRegQrSrc}
                 category="DELEGATE"
                 badgeText="SCAN TO PRE-REGISTER ONLINE"
-                headline={activeEvent?.name}
-                subline="Register in 15 Seconds • Get Instant Digital Smart Pass"
+                headline={activeEvent?.name ? activeEvent.name.replace(/^First Circle\s+/i, '') : 'Udyami Vokkaliga Expo 2027'}
+                subline="Register in 15 Seconds • Get Instant Smart Pass"
               />
             )}
 
@@ -2023,10 +2165,11 @@ export function ExhibitionConsole({ onExitToCore }) {
                     branding: activeEvent?.branding || { eventName: activeEvent?.name, venue: activeEvent?.venue, startDate: activeEvent?.start_date, endDate: activeEvent?.end_date },
                     qrSrc: preRegQrSrc,
                     category: 'DELEGATE',
-                    badgeText: 'SCAN TO PRE-REGISTER ONLINE',
-                    headline: activeEvent?.name || 'First Circle Expo 2027',
-                    subline: 'Scan to Pre-Register • Instant Digital Smart Pass',
-                    footerNote: `${activeEvent?.venue || ''} • ${activeEvent?.start_date || ''} to ${activeEvent?.end_date || ''}`,
+                    badgeText: 'SCAN TO PRE-REGISTER',
+                    headline: activeEvent?.name ? activeEvent.name.replace(/^First Circle\s+/i, '') : 'Udyami Vokkaliga Expo 2027',
+                    subline: 'Register in 15 Seconds • Get Instant Smart Pass',
+                    codeText: 'SCAN TO PRE-REGISTER',
+                    footerNote: '',
                     filename: `${activeEvent.slug}-prereg-qr.png`
                   })}
                 >

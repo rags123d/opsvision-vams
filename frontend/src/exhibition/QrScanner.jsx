@@ -1,15 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
+import jsQR from 'jsqr';
 
 export function QrScannerBox({ onScan, placeholder = 'Scan QR or enter Express Code (e.g. FC-4829) / 10-digit mobile', buttonLabel = 'Validate' }) {
   const videoRef = useRef(null);
+  const canvasRef = useRef(null);
   const streamRef = useRef(null);
   const rafRef = useRef(null);
   const lastCodeRef = useRef({ code: '', time: 0 });
+  const lastJsQrAtRef = useRef(0);
 
   const [cameraOn, setCameraOn] = useState(false);
   const [camError, setCamError] = useState('');
   const [manualInput, setManualInput] = useState('');
-  const hasBarcodeDetector = typeof window !== 'undefined' && 'BarcodeDetector' in window;
 
   const stopCamera = () => {
     if (rafRef.current) cancelAnimationFrame(rafRef.current);
@@ -23,10 +25,44 @@ export function QrScannerBox({ onScan, placeholder = 'Scan QR or enter Express C
 
   useEffect(() => () => stopCamera(), []);
 
+  const emitScanIfNew = (val) => {
+    const clean = String(val || '').trim();
+    if (!clean) return;
+    const now = Date.now();
+    if (clean !== lastCodeRef.current.code || now - lastCodeRef.current.time > 2500) {
+      lastCodeRef.current = { code: clean, time: now };
+      onScan(clean);
+    }
+  };
+
+  const decodeWithJsQr = (video) => {
+    const vw = video.videoWidth;
+    const vh = video.videoHeight;
+    if (!vw || !vh) return null;
+
+    if (!canvasRef.current) {
+      canvasRef.current = document.createElement('canvas');
+    }
+    const canvas = canvasRef.current;
+    const scale = vw > 640 ? 640 / vw : 1;
+    const w = Math.max(1, Math.round(vw * scale));
+    const h = Math.max(1, Math.round(vh * scale));
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+    }
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return null;
+    ctx.drawImage(video, 0, 0, w, h);
+    const imgData = ctx.getImageData(0, 0, w, h);
+    const res = jsQR(imgData.data, w, h, { inversionAttempts: 'attemptBoth' });
+    return res?.data || null;
+  };
+
   const startCamera = async () => {
     setCamError('');
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      setCamError('Camera API unavailable in this browser context. Use Express Code / USB 2D scanner below.');
+      setCamError('Camera API unavailable (browser requires HTTPS or localhost). Use Express Code / USB 2D scanner below.');
       return;
     }
     try {
@@ -41,29 +77,44 @@ export function QrScannerBox({ onScan, placeholder = 'Scan QR or enter Express C
           videoRef.current.srcObject = stream;
           videoRef.current.play().catch(() => {});
         }
-        if (hasBarcodeDetector) {
-          const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
-          const scanLoop = async () => {
-            if (!videoRef.current || !streamRef.current) return;
-            if (videoRef.current.readyState >= 2) {
-              try {
-                const codes = await detector.detect(videoRef.current);
-                if (codes && codes.length > 0) {
-                  const val = codes[0].rawValue;
-                  const now = Date.now();
-                  if (val && (val !== lastCodeRef.current.code || now - lastCodeRef.current.time > 2500)) {
-                    lastCodeRef.current = { code: val, time: now };
-                    onScan(val);
-                  }
-                }
-              } catch {}
-            }
-            rafRef.current = requestAnimationFrame(scanLoop);
-          };
-          rafRef.current = requestAnimationFrame(scanLoop);
-        } else {
-          setCamError('Live camera preview active. Your browser lacks native BarcodeDetector — use Chrome/Edge/Android Chrome for auto-QR decode, or enter Express Code below.');
+
+        let detector = null;
+        if (typeof window !== 'undefined' && 'BarcodeDetector' in window) {
+          try {
+            detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+          } catch {
+            detector = null;
+          }
         }
+
+        const scanLoop = async () => {
+          const video = videoRef.current;
+          if (!video || !streamRef.current) return;
+          if (video.readyState >= 2) {
+            if (detector) {
+              try {
+                const codes = await detector.detect(video);
+                if (codes && codes.length > 0) {
+                  emitScanIfNew(codes[0].rawValue);
+                }
+              } catch {
+                // Fall back to jsQR if native BarcodeDetector fails at runtime
+                detector = null;
+              }
+            } else {
+              const now = performance.now();
+              if (now - lastJsQrAtRef.current >= 140) {
+                lastJsQrAtRef.current = now;
+                try {
+                  const decoded = decodeWithJsQr(video);
+                  if (decoded) emitScanIfNew(decoded);
+                } catch {}
+              }
+            }
+          }
+          rafRef.current = requestAnimationFrame(scanLoop);
+        };
+        rafRef.current = requestAnimationFrame(scanLoop);
       }, 100);
     } catch (err) {
       setCamError('Camera permission denied or unavailable: ' + err.message);

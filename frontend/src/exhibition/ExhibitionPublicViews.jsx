@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { exApi, formatIstShort, loadOfflinePass, saveOfflinePass } from './exhibitionApi.js';
-import { BrandedQrCard, CATEGORY_PASS_THEMES, downloadBrandedQrPng, getCategoryPassTheme, getSavedWatermarkConfig, shareColoredPassOnWhatsApp } from './BrandedQrCard.jsx';
+import { BrandedQrCard, CATEGORY_PASS_THEMES, downloadBrandedQrPng, getCategoryPassTheme, getSavedWatermarkConfig, mergePassLayout, shareColoredPassOnWhatsApp } from './BrandedQrCard.jsx';
 import {
   buildGroupWhatsAppShareUrl,
   CATEGORY_LABELS_I18N,
@@ -8,6 +8,22 @@ import {
   tx,
   useVoiceFill
 } from './exhibitionI18nVoice.js';
+import { DistrictTalukFields } from './DistrictTalukFields.jsx';
+import { ClearBtn, VisitingCardOcrBar } from './VisitingCardOcrBar.jsx';
+
+const INITIAL_PUBLIC_FORM = {
+  name: '',
+  mobile: '',
+  email: '',
+  company: '',
+  designation: '',
+  district: '',
+  taluk: '',
+  category: 'GENERAL',
+  consent_entry: false,
+  consent_exhibitor: false,
+  consent_updates: false
+};
 
 function LanguageToggle({ lang, onChange, light = false }) {
   return (
@@ -149,24 +165,31 @@ export function ExhibitionRegisterView({ slug = 'first-circle-expo-2027', isWalk
 
   const TIMES_FONT = "'Times New Roman', Times, Georgia, serif";
 
-  const [form, setForm] = useState({
-    name: '',
-    mobile: '',
-    email: '',
-    company: '',
-    designation: '',
-    category: 'GENERAL',
-    consent_entry: false,
-    consent_exhibitor: false,
-    consent_updates: false
-  });
+  const [form, setForm] = useState(INITIAL_PUBLIC_FORM);
+
+  const clearPublicForm = useCallback(() => {
+    setForm(INITIAL_PUBLIC_FORM);
+    setVoiceFilledNotice('');
+    setError('');
+    setAlreadyRegMsg('');
+  }, []);
 
   const handleVoicePatch = useCallback((patch) => {
     if (!patch || Object.keys(patch).length === 0) return;
     setForm(prev => ({ ...prev, ...patch }));
-    if (patch.company || patch.category) setShowOptionalWalkIn(true);
+    if (patch.email || patch.company || patch.designation || patch.district || patch.taluk || patch.category) {
+      setShowOptionalWalkIn(true);
+    }
     setVoiceFilledNotice(tx(lang, 'voiceParsedOk'));
   }, [lang]);
+
+  const handleCardOcrPatch = useCallback((patch) => {
+    if (!patch || Object.keys(patch).length === 0) return;
+    setForm(prev => ({ ...prev, ...patch }));
+    if (patch.email || patch.company || patch.designation || patch.district || patch.taluk) {
+      setShowOptionalWalkIn(true);
+    }
+  }, []);
 
   const voice = useVoiceFill({ lang, onFill: handleVoicePatch });
 
@@ -226,7 +249,7 @@ export function ExhibitionRegisterView({ slug = 'first-circle-expo-2027', isWalk
     ? 'ಉದ್ಯಮಿ ಒಕ್ಕಲಿಗ ಎಕ್ಸ್‌ಪೋ 2027'
     : (event?.name ? event.name.replace(/^First Circle\s+/i, '') : 'Udyami Vokkaliga Expo 2027');
 
-  const wmReg = getSavedWatermarkConfig().regFull;
+  const wmReg = mergePassLayout(event?.branding?.passLayout || null).regFull || getSavedWatermarkConfig().regFull;
 
   return (
     <div style={{ minHeight: '100vh', background: 'var(--bg-app)', padding: '18px 14px', display: 'flex', justifyContent: 'center', alignItems: 'flex-start', fontFamily: TIMES_FONT }}>
@@ -266,7 +289,7 @@ export function ExhibitionRegisterView({ slug = 'first-circle-expo-2027', isWalk
             <img
               src={event?.branding?.organizerLogo || '/exhibition/first-circle-logo.png'}
               alt={event?.organizer_name || 'First Circle'}
-              style={{ height: '32px', maxWidth: '150px', objectFit: 'contain' }}
+              style={{ height: '42px', maxWidth: '190px', objectFit: 'contain' }}
             />
             <span style={{
               fontFamily: 'system-ui, sans-serif',
@@ -371,6 +394,9 @@ export function ExhibitionRegisterView({ slug = 'first-circle-expo-2027', isWalk
                 )}
               </div>
 
+              {/* Visiting Card OCR Bar */}
+              <VisitingCardOcrBar lang={lang} onFill={handleCardOcrPatch} onClear={clearPublicForm} fontFamily={TIMES_FONT} />
+
               {error && <div className="alert-box alert-error" style={{ fontSize: '12.5px' }}>{error}</div>}
               {alreadyRegMsg && <div className="alert-box" style={{ background: 'var(--warning-light)', color: '#92400e', border: '1px solid var(--warning-border)', fontSize: '12.5px' }}>{alreadyRegMsg}</div>}
 
@@ -389,6 +415,7 @@ export function ExhibitionRegisterView({ slug = 'first-circle-expo-2027', isWalk
                       value={form.name}
                       onChange={e => setForm(p => ({ ...p, name: e.target.value }))}
                     />
+                    <ClearBtn visible={Boolean(form.name)} onClick={() => setForm(p => ({ ...p, name: '' }))} />
                     {voice.isSupported && (
                       <button type="button" className="btn-secondary" title="Voice input Name" style={{ padding: '0 12px', flexShrink: 0 }} onClick={() => voice.listeningField === 'name' ? voice.stopListening() : voice.startListening('name')}>
                         {voice.listeningField === 'name' ? '🔴' : '🎤'}
@@ -412,6 +439,7 @@ export function ExhibitionRegisterView({ slug = 'first-circle-expo-2027', isWalk
                       value={form.mobile}
                       onChange={e => setForm(p => ({ ...p, mobile: e.target.value.replace(/\D/g, '').slice(0, 10) }))}
                     />
+                    <ClearBtn visible={Boolean(form.mobile)} onClick={() => setForm(p => ({ ...p, mobile: '' }))} />
                     {voice.isSupported && (
                       <button type="button" className="btn-secondary" title="Voice input Mobile" style={{ padding: '0 12px', flexShrink: 0 }} onClick={() => voice.listeningField === 'mobile' ? voice.stopListening() : voice.startListening('mobile')}>
                         {voice.listeningField === 'mobile' ? '🔴' : '🎤'}
@@ -430,7 +458,10 @@ export function ExhibitionRegisterView({ slug = 'first-circle-expo-2027', isWalk
                   <>
                     <div className="form-group">
                       <label className="form-label" style={{ fontSize: '13.5px', fontFamily: TIMES_FONT }}>{tx(lang, 'emailLabel')}</label>
-                      <input type="email" className="form-control" style={{ fontSize: '14.5px', fontFamily: TIMES_FONT, background: 'rgba(255,255,255,0.72)' }} placeholder={tx(lang, 'emailPh')} value={form.email} onChange={e => setForm(p => ({ ...p, email: e.target.value }))} />
+                      <div style={{ display: 'flex', gap: '6px' }}>
+                        <input type="email" className="form-control" style={{ fontSize: '14.5px', fontFamily: TIMES_FONT, background: 'rgba(255,255,255,0.72)' }} placeholder={tx(lang, 'emailPh')} value={form.email} onChange={e => setForm(p => ({ ...p, email: e.target.value }))} />
+                        <ClearBtn visible={Boolean(form.email)} onClick={() => setForm(p => ({ ...p, email: '' }))} />
+                      </div>
                     </div>
                     <div className="form-group">
                       <label className="form-label" style={{ fontSize: '13.5px', fontFamily: TIMES_FONT }}>{tx(lang, 'categoryLabel')}</label>
@@ -444,6 +475,7 @@ export function ExhibitionRegisterView({ slug = 'first-circle-expo-2027', isWalk
                       <label className="form-label" style={{ fontSize: '13.5px', fontFamily: TIMES_FONT }}>{tx(lang, 'companyLabel')}</label>
                       <div style={{ display: 'flex', gap: '6px' }}>
                         <input className="form-control" style={{ fontSize: '14.5px', fontFamily: TIMES_FONT, background: 'rgba(255,255,255,0.72)' }} placeholder={tx(lang, 'companyPh')} value={form.company} onChange={e => setForm(p => ({ ...p, company: e.target.value }))} />
+                        <ClearBtn visible={Boolean(form.company)} onClick={() => setForm(p => ({ ...p, company: '' }))} />
                         {voice.isSupported && (
                           <button type="button" className="btn-secondary" title="Voice input Company" style={{ padding: '0 10px', flexShrink: 0 }} onClick={() => voice.listeningField === 'company' ? voice.stopListening() : voice.startListening('company')}>
                             {voice.listeningField === 'company' ? '🔴' : '🎤'}
@@ -453,8 +485,20 @@ export function ExhibitionRegisterView({ slug = 'first-circle-expo-2027', isWalk
                     </div>
                     <div className="form-group">
                       <label className="form-label" style={{ fontSize: '13.5px', fontFamily: TIMES_FONT }}>{tx(lang, 'designationLabel')}</label>
-                      <input className="form-control" style={{ fontSize: '14.5px', fontFamily: TIMES_FONT, background: 'rgba(255,255,255,0.72)' }} placeholder={tx(lang, 'designationPh')} value={form.designation} onChange={e => setForm(p => ({ ...p, designation: e.target.value }))} />
+                      <div style={{ display: 'flex', gap: '6px' }}>
+                        <input className="form-control" style={{ fontSize: '14.5px', fontFamily: TIMES_FONT, background: 'rgba(255,255,255,0.72)' }} placeholder={tx(lang, 'designationPh')} value={form.designation} onChange={e => setForm(p => ({ ...p, designation: e.target.value }))} />
+                        <ClearBtn visible={Boolean(form.designation)} onClick={() => setForm(p => ({ ...p, designation: '' }))} />
+                      </div>
                     </div>
+                    <DistrictTalukFields
+                      lang={lang}
+                      district={form.district}
+                      taluk={form.taluk}
+                      onChangeDistrict={district => setForm(p => ({ ...p, district }))}
+                      onChangeTaluk={taluk => setForm(p => ({ ...p, taluk }))}
+                      labelStyle={{ fontSize: '13.5px', fontFamily: TIMES_FONT }}
+                      inputStyle={{ fontSize: '14.5px', fontFamily: TIMES_FONT, background: 'rgba(255,255,255,0.72)' }}
+                    />
                   </>
                 )}
               </div>
@@ -489,9 +533,14 @@ export function ExhibitionRegisterView({ slug = 'first-circle-expo-2027', isWalk
                 </div>
               </div>
 
-              <button type="submit" className="btn-primary" style={{ padding: '13px', fontSize: '16px', fontWeight: 700, fontFamily: TIMES_FONT }} disabled={submitting}>
-                {submitting ? tx(lang, 'submitGenerating') : (isWalkIn ? tx(lang, 'submitWalkIn') : tx(lang, 'submitPreReg'))}
-              </button>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <button type="submit" className="btn-primary" style={{ flex: '1 1 220px', padding: '13px', fontSize: '16px', fontWeight: 700, fontFamily: TIMES_FONT }} disabled={submitting}>
+                  {submitting ? tx(lang, 'submitGenerating') : (isWalkIn ? tx(lang, 'submitWalkIn') : tx(lang, 'submitPreReg'))}
+                </button>
+                <button type="button" className="btn-secondary" style={{ padding: '13px 16px', fontSize: '14px', fontWeight: 700, color: '#b91c1c', borderColor: '#fecaca', background: '#fef2f2', fontFamily: TIMES_FONT }} onClick={clearPublicForm}>
+                  {tx(lang, 'clearFormBtn')}
+                </button>
+              </div>
 
               <ExpoScheduleAccordion lang={lang} event={event} />
             </form>
@@ -546,15 +595,15 @@ export function ExhibitionRegisterView({ slug = 'first-circle-expo-2027', isWalk
           </div>
         )}
 
-        {/* Slim 2-Logo Micro Footer: Partner Spoorthy + Powered by Spandana (Swagatham is full-page watermark) */}
-        <div style={{ position: 'relative', zIndex: 1, background: 'rgba(255,255,255,0.84)', borderTop: '1px solid var(--border-color)', padding: '8px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+        {/* Slim 2-Logo Micro Footer: Partner Spoorthy Group + Powered by Spandana */}
+        <div style={{ position: 'relative', zIndex: 1, background: 'rgba(255,255,255,0.88)', borderTop: '1px solid var(--border-color)', padding: '9px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <span style={{ fontFamily: 'system-ui, sans-serif', fontSize: '9px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.6px' }}>Partner</span>
-            <img src="/exhibition/spoorthy-logo.png" alt="Spoorthy Integrated Solutions" style={{ height: '28px', maxWidth: '130px', objectFit: 'contain' }} />
+            <img src="/exhibition/spoorthy-logo.png" alt="Spoorthy Group" style={{ height: '37px', maxWidth: '158px', objectFit: 'contain' }} />
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <span style={{ fontFamily: 'system-ui, sans-serif', fontSize: '9px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.6px' }}>Powered by</span>
-            <img src={event?.branding?.spandanaLogo === '/exhibition/spandana-logo.png' ? '/exhibition/spandana-logo-blue.png' : (event?.branding?.spandanaLogo || '/exhibition/spandana-logo-blue.png')} alt="Spandana Innovative Technologies" style={{ height: '28px', maxWidth: '140px', objectFit: 'contain' }} />
+            <img src={event?.branding?.spandanaLogo === '/exhibition/spandana-logo.png' ? '/exhibition/spandana-logo-blue.png' : (event?.branding?.spandanaLogo || '/exhibition/spandana-logo-blue.png')} alt="Spandana Innovative Technologies" style={{ height: '38px', maxWidth: '168px', objectFit: 'contain' }} />
           </div>
         </div>
       </div>
@@ -575,7 +624,7 @@ export function DigitalSmartPassView({ passToken, justCheckedIn = false, initial
   const [waSharing, setWaSharing] = useState(false);
   const [waNotice, setWaNotice] = useState('');
 
-  const [editForm, setEditForm] = useState({ name: '', email: '', company: '', designation: '' });
+  const [editForm, setEditForm] = useState({ name: '', email: '', company: '', designation: '', district: '', taluk: '' });
   const [grievanceForm, setGrievanceForm] = useState({ category: 'CONSENT_OR_PRIVACY', description: '' });
   const [grievanceRef, setGrievanceRef] = useState('');
 
@@ -590,7 +639,9 @@ export function DigitalSmartPassView({ passToken, justCheckedIn = false, initial
         name: res.visitor.name || '',
         email: res.visitor.email || '',
         company: res.visitor.company || '',
-        designation: res.visitor.designation || ''
+        designation: res.visitor.designation || '',
+        district: res.visitor.district || '',
+        taluk: res.visitor.taluk || ''
       });
     } catch (e) {
       const cached = loadOfflinePass();
@@ -815,7 +866,7 @@ export function DigitalSmartPassView({ passToken, justCheckedIn = false, initial
                     category={v.category}
                     badgeText={halo.label}
                     headline={v.name}
-                    subline={`${v.designation ? `${v.designation} • ` : ''}${v.company || (lang === 'kn' ? 'ಸ್ವತಂತ್ರ ಸಂದರ್ಶಕ' : 'Independent Visitor')}`}
+                    subline={`${v.designation ? `${v.designation} • ` : ''}${v.company || (lang === 'kn' ? 'ಸ್ವತಂತ್ರ ಸಂದರ್ಶಕ' : 'Independent Visitor')}${(v.taluk || v.district) ? ` • ${[v.taluk, v.district].filter(Boolean).join(', ')}` : ''}`}
                     accentColor={halo.accent}
                   >
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginTop: '4px' }}>
@@ -956,6 +1007,13 @@ export function DigitalSmartPassView({ passToken, justCheckedIn = false, initial
                         <label className="form-label">{tx(lang, 'designationLabel')}</label>
                         <input className="form-control" value={editForm.designation} onChange={e => setEditForm(p => ({ ...p, designation: e.target.value }))} />
                       </div>
+                      <DistrictTalukFields
+                        lang={lang}
+                        district={editForm.district}
+                        taluk={editForm.taluk}
+                        onChangeDistrict={district => setEditForm(p => ({ ...p, district }))}
+                        onChangeTaluk={taluk => setEditForm(p => ({ ...p, taluk }))}
+                      />
                     </div>
                     <button type="button" className="btn-secondary" style={{ marginTop: '10px' }} onClick={() => runDpdpAction({ action: 'CORRECT_DATA', ...editForm })}>
                       {tx(lang, 'saveCorrections')}
@@ -1046,7 +1104,7 @@ export function StallReverseConnectView({ stallToken, onBackHome }) {
   const [passToken, setPassToken] = useState(cachedPass?.passToken || cachedPass?.visitor?.passToken || '');
   const [expressCode, setExpressCode] = useState(cachedPass?.expressCode || cachedPass?.visitor?.expressCode || '');
   const [mobileLast4, setMobileLast4] = useState('');
-  const [fields, setFields] = useState({ name: true, mobile: true, email: true, company: true, designation: false });
+  const [fields, setFields] = useState({ name: true, mobile: true, email: true, company: true, designation: false, district: false, taluk: false });
   const [explicitConsent, setExplicitConsent] = useState(false);
 
   useEffect(() => {
@@ -1135,7 +1193,7 @@ export function StallReverseConnectView({ stallToken, onBackHome }) {
               <div style={{ border: '1px solid var(--border-color)', borderRadius: '12px', padding: '12px' }}>
                 <div style={{ fontSize: '12px', fontWeight: 700, marginBottom: '8px' }}>Select Fields to Share with {info.exhibitor.companyName}:</div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', fontSize: '13px' }}>
-                  {['name', 'mobile', 'email', 'company', 'designation'].map(f => (
+                  {['name', 'mobile', 'email', 'company', 'designation', 'district', 'taluk'].map(f => (
                     <label key={f} style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
                       <input type="checkbox" disabled={f === 'name'} checked={fields[f]} onChange={e => setFields(p => ({ ...p, [f]: e.target.checked }))} />
                       <span style={{ textTransform: 'capitalize' }}>{f}</span>
