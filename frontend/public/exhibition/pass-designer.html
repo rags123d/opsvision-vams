@@ -1,0 +1,726 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Swagatham Pass &amp; Watermark Studio — First Circle Expo 2027</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 18px;
+    background: #f1f5f9;
+    font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+    color: #0f172a;
+  }
+  .shell {
+    max-width: 1200px;
+    margin: 0 auto;
+    display: grid;
+    grid-template-columns: 1fr 410px;
+    gap: 22px;
+    align-items: start;
+  }
+  @media (max-width: 960px) { .shell { grid-template-columns: 1fr; } }
+  .topbar {
+    max-width: 1200px;
+    margin: 0 auto 16px;
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-radius: 14px;
+    padding: 12px 18px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    box-shadow: 0 4px 14px rgba(15,23,42,0.06);
+  }
+  .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+  .tab-btn {
+    padding: 7px 14px;
+    border-radius: 9px;
+    border: 1px solid #cbd5e1;
+    background: #f8fafc;
+    font-weight: 700;
+    font-size: 12.5px;
+    cursor: pointer;
+    color: #334155;
+  }
+  .tab-btn.active {
+    background: #1e3a8a;
+    color: #ffffff;
+    border-color: #1e3a8a;
+  }
+  .stage-wrap {
+    display: flex;
+    justify-content: center;
+    padding: 18px;
+    background: #e2e8f0;
+    border-radius: 18px;
+    border: 1px solid #cbd5e1;
+    min-height: 710px;
+    align-items: flex-start;
+  }
+  /* Pass card scaled at 480 x 672 (exact 800 x 1120 proportion) */
+  .pass-stage {
+    position: relative;
+    width: 480px;
+    height: 672px;
+    background: #ffffff;
+    border-radius: 18px;
+    border: 3px solid #4338ca;
+    overflow: hidden;
+    box-shadow: 0 18px 40px rgba(15,23,42,0.18);
+    user-select: none;
+    touch-action: none;
+  }
+  .reg-stage {
+    position: relative;
+    width: 520px;
+    min-height: 660px;
+    background: #ffffff;
+    border-radius: 18px;
+    border: 1px solid #cbd5e1;
+    overflow: hidden;
+    box-shadow: 0 18px 40px rgba(15,23,42,0.14);
+    font-family: 'Times New Roman', Times, Georgia, serif;
+    user-select: none;
+    touch-action: none;
+  }
+  .pass-el {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    cursor: move;
+    padding: 2px;
+    box-sizing: border-box;
+  }
+  .pass-el img {
+    width: 100%;
+    height: auto;
+    display: block;
+    object-fit: contain;
+    pointer-events: none;
+  }
+  .pass-el.selected {
+    outline: 2px dashed #2563eb;
+    outline-offset: 3px;
+    background: rgba(37, 99, 235, 0.06);
+    z-index: 40 !important;
+  }
+  .resize-handle {
+    position: absolute;
+    right: -8px;
+    bottom: -8px;
+    width: 16px;
+    height: 16px;
+    background: #2563eb;
+    border: 2px solid #ffffff;
+    border-radius: 4px;
+    cursor: nwse-resize;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.3);
+    display: none;
+    z-index: 45;
+  }
+  .pass-el.selected .resize-handle { display: block; }
+  .fg { position: relative; z-index: 10; pointer-events: none; }
+  .panel {
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-radius: 16px;
+    padding: 16px 18px;
+    box-shadow: 0 6px 20px rgba(15,23,42,0.06);
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+  }
+  .el-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .el-pill {
+    padding: 5px 9px;
+    border-radius: 8px;
+    border: 1px solid #cbd5e1;
+    background: #f8fafc;
+    color: #334155;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .el-pill.active {
+    background: #1e3a8a;
+    color: #ffffff;
+    border-color: #1e3a8a;
+  }
+  .ctrl-group {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .slider-row {
+    display: grid;
+    grid-template-columns: 78px 1fr 50px;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+  }
+  .slider-row input[type=range] { width: 100%; }
+  .txt-input {
+    width: 100%;
+    padding: 7px 9px;
+    border: 1px solid #cbd5e1;
+    border-radius: 7px;
+    font-size: 12.5px;
+    font-family: inherit;
+  }
+  .btn-primary {
+    background: #1e3a8a;
+    color: #fff;
+    border: none;
+    border-radius: 9px;
+    padding: 9px 14px;
+    font-weight: 700;
+    font-size: 12.5px;
+    cursor: pointer;
+  }
+  .btn-sec {
+    background: #f1f5f9;
+    color: #0f172a;
+    border: 1px solid #cbd5e1;
+    border-radius: 9px;
+    padding: 8px 12px;
+    font-weight: 700;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  code {
+    display: block;
+    background: #0f172a;
+    color: #a7f3d0;
+    padding: 10px;
+    border-radius: 8px;
+    font-size: 10.5px;
+    white-space: pre-wrap;
+    word-break: break-all;
+    max-height: 150px;
+    overflow-y: auto;
+  }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div>
+    <div style="font-size:15px;font-weight:800;color:#0f172a;">🎨 Swagatham Pass &amp; Watermark Studio — Full Production Format Editor</div>
+    <div style="font-size:12px;color:#475569;">Click any element (QR, First Circle, Spoorthy Group, Spandana, Watermark, Name, Type, Code) to drag, resize, edit text &amp; push live to Production.</div>
+  </div>
+  <div class="tabs">
+    <button class="tab-btn active" id="tabPass" onclick="switchMode('PASS')">🎟️ QR Pass (800×1120)</button>
+    <button class="tab-btn" id="tabReg" onclick="switchMode('REG')">📝 Registration Page</button>
+  </div>
+</div>
+
+<div class="shell">
+  <div class="stage-wrap" id="stageWrap"></div>
+
+  <div class="panel">
+    <div id="elementSelectorBox">
+      <div style="font-weight:800;font-size:13px;margin-bottom:6px;">Select Pass Element to Edit:</div>
+      <div class="el-pills" id="elPills"></div>
+    </div>
+
+    <div class="ctrl-group" id="slidersBox"></div>
+
+    <div class="ctrl-group">
+      <label style="font-size:12px;font-weight:700;">Preview Pass Category Color</label>
+      <select id="catSelect" style="padding:7px;border-radius:7px;border:1px solid #cbd5e1;font-size:12.5px;" onchange="renderAll()">
+        <option value="GENERAL">GENERAL / VISITOR (Indigo)</option>
+        <option value="FARMER">FARMER / AGRI (Green)</option>
+        <option value="TRADE_BUYER">TRADE BUYER (Emerald)</option>
+        <option value="SPEAKER">SPEAKER (Violet)</option>
+        <option value="MEDIA">MEDIA / PRESS (Pink)</option>
+        <option value="DELEGATE">DELEGATE (Blue)</option>
+        <option value="VIP">VIP GUEST (Gold)</option>
+      </select>
+    </div>
+
+    <div style="display:flex;flex-direction:column;gap:7px;">
+      <button class="btn-primary" style="background:#0f766e;" onclick="saveToProduction()">🚀 Save Format Live to Production</button>
+      <button class="btn-primary" onclick="applyToBrowser()">💾 Apply Live in This Browser</button>
+      <button class="btn-sec" style="background:#059669;color:#fff;border:none;" onclick="downloadSamplePng()">⬇️ Download Sample HD PNG (1600×2240)</button>
+      <div style="display:flex;gap:7px;">
+        <button class="btn-sec" style="flex:1;" onclick="copyJson()">📋 Copy Layout JSON</button>
+        <button class="btn-sec" style="flex:1;" onclick="resetDefaults()">↺ Reset Defaults</button>
+      </div>
+    </div>
+
+    <div id="prodAuthBox" style="display:none;background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:10px;flex-direction:column;gap:6px;">
+      <div style="font-size:11.5px;font-weight:700;color:#92400e;">Sign in as Admin to push format directly to Production:</div>
+      <input id="prodUser" class="txt-input" placeholder="Username (e.g. fc.admin)" value="fc.admin" />
+      <input id="prodPass" type="password" class="txt-input" placeholder="Password" />
+      <button type="button" class="btn-primary" style="background:#0f766e;" onclick="loginAndSaveProduction()">Sign In &amp; Save to Production</button>
+    </div>
+
+    <div id="statusMsg" style="font-size:12px;font-weight:700;color:#059669;min-height:18px;"></div>
+    <div>
+      <div style="font-size:11px;font-weight:700;color:#475569;margin-bottom:4px;">Current Production Layout JSON:</div>
+      <code id="jsonOut"></code>
+    </div>
+  </div>
+</div>
+
+<script>
+const DEFAULT_LAYOUT = {
+  watermark:    { xPct: 50, yPct: 53, widthPct: 100, opacity: 0.36, visible: true },
+  orgLogo:      { xPct: 35, yPct: 5.5, widthPct: 31, visible: true },
+  eventTag:     { xPct: 68, yPct: 5.5, fontSize: 22, text: 'Expo 2027', visible: true },
+  name:         { xPct: 50, yPct: 14.5, fontSize: 32, text: 'Ramesh Gowda', visible: true },
+  type:         { xPct: 50, yPct: 21, fontSize: 20, text: 'VISITOR • Kaveri Agro', visible: true },
+  qr:           { xPct: 50, yPct: 47, sizePct: 42, visible: true },
+  codeBox:      { xPct: 50, yPct: 82, widthPct: 86, fontSize: 28, text: 'FC-4515  |  PIN: 6126', visible: true },
+  spoorthyLogo: { xPct: 18, yPct: 95.2, widthPct: 22, visible: true },
+  spandanaLogo: { xPct: 82, yPct: 95.2, widthPct: 23, visible: true },
+  regFull:      { xPct: 50, yPct: 54, widthPct: 105, opacity: 0.28, visible: true }
+};
+
+const PASS_ELEMENTS = [
+  { key: 'qr',           label: 'QR Code',        sizeKey: 'sizePct',  min: 18, max: 70 },
+  { key: 'orgLogo',      label: 'First Circle',   sizeKey: 'widthPct', min: 10, max: 65 },
+  { key: 'spoorthyLogo', label: 'Spoorthy Group', sizeKey: 'widthPct', min: 10, max: 50 },
+  { key: 'spandanaLogo', label: 'Spandana Logo',  sizeKey: 'widthPct', min: 10, max: 50 },
+  { key: 'watermark',    label: 'Watermark Logo', sizeKey: 'widthPct', min: 25, max: 220, hasOpacity: true },
+  { key: 'name',         label: 'Name',           fontKey: 'fontSize', min: 16, max: 58, hasText: true },
+  { key: 'type',         label: 'Type / Role',    fontKey: 'fontSize', min: 11, max: 38, hasText: true },
+  { key: 'eventTag',     label: 'Expo Tag',       fontKey: 'fontSize', min: 12, max: 38, hasText: true },
+  { key: 'codeBox',      label: 'Express Code',   sizeKey: 'widthPct', fontKey: 'fontSize', min: 40, max: 96, hasText: true }
+];
+
+const THEMES = {
+  GENERAL:     { label: 'VISITOR',       start: '#1e3a8a', end: '#4f46e5', accent: '#4338ca', ring: '#818cf8', tint: '#eef2ff' },
+  FARMER:      { label: 'FARMER / AGRI', start: '#15803d', end: '#22c55e', accent: '#16a34a', ring: '#4ade80', tint: '#f0fdf4' },
+  TRADE_BUYER: { label: 'TRADE BUYER',   start: '#047857', end: '#10b981', accent: '#059669', ring: '#34d399', tint: '#ecfdf5' },
+  SPEAKER:     { label: 'SPEAKER',       start: '#6d28d9', end: '#8b5cf6', accent: '#7c3aed', ring: '#a78bfa', tint: '#f5f3ff' },
+  MEDIA:       { label: 'MEDIA / PRESS', start: '#be185d', end: '#ec4899', accent: '#db2777', ring: '#f472b6', tint: '#fdf2f8' },
+  DELEGATE:    { label: 'DELEGATE',      start: '#1d4ed8', end: '#3b82f6', accent: '#2563eb', ring: '#60a5fa', tint: '#eff6ff' },
+  VIP:         { label: 'VIP GUEST',     start: '#b45309', end: '#f59e0b', accent: '#d97706', ring: '#fbbf24', tint: '#fffbeb' }
+};
+
+const qrSvgDataUri = (() => {
+  const cells = [
+    '111111101010101111111','100000100110101000001','101110101101001011101','101110101011101011101',
+    '101110100100101011101','100000101011001000001','111111101010101111111','000000001101000000000',
+    '101101110110110101101','011010001001101010010','110110110111011101110','001011001010001010011',
+    '101110111001101110101','000000001011001010110','111111100110110101001','100000101001001110110',
+    '101110101110110011001','101110100101001101110','101110101011101010101','100000101100100110011',
+    '111111101011011011101'
+  ];
+  let r = '';
+  cells.forEach((row, y) => { for (let x = 0; x < row.length; x++) if (row[x] === '1') r += `<rect x="${x*10}" y="${y*10}" width="10" height="10" fill="#0f172a"/>`; });
+  return 'data:image/svg+xml;utf8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 210 210" width="210" height="210"><rect width="210" height="210" fill="#fff"/>${r}</svg>`);
+})();
+
+function mergeLayout(src, baseObj = DEFAULT_LAYOUT) {
+  const out = JSON.parse(JSON.stringify(baseObj));
+  if (!src || typeof src !== 'object') return out;
+  for (const k of Object.keys(out)) {
+    if (src[k] && typeof src[k] === 'object') out[k] = { ...out[k], ...src[k] };
+  }
+  if (src.passSingle) out.watermark = { ...out.watermark, ...src.passSingle };
+  return out;
+}
+
+let layout = (() => {
+  try {
+    const raw = localStorage.getItem('swagatham_pass_layout_v1');
+    if (raw) return mergeLayout(JSON.parse(raw));
+    const wmRaw = localStorage.getItem('swagatham_wm_config_v2');
+    if (wmRaw) return mergeLayout(JSON.parse(wmRaw));
+  } catch {}
+  return JSON.parse(JSON.stringify(DEFAULT_LAYOUT));
+})();
+
+let prodEventId = 1;
+let mode = 'PASS';
+let selectedKey = 'qr';
+
+function switchMode(next) {
+  mode = next;
+  selectedKey = next === 'PASS' ? (selectedKey === 'regFull' ? 'qr' : selectedKey) : 'regFull';
+  document.getElementById('tabPass').classList.toggle('active', next === 'PASS');
+  document.getElementById('tabReg').classList.toggle('active', next === 'REG');
+  renderAll();
+}
+
+function attachDragResize(el, key, stageEl) {
+  el.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    selectedKey = key;
+    const isHandle = e.target.classList.contains('resize-handle');
+    const stageRect = stageEl.getBoundingClientRect();
+    const startX = e.clientX, startY = e.clientY;
+    const orig = { ...layout[key] };
+    const meta = PASS_ELEMENTS.find(m => m.key === key) || { sizeKey: 'widthPct', min: 30, max: 220 };
+    el.setPointerCapture(e.pointerId);
+
+    const onMove = (ev) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (isHandle) {
+        if (meta.sizeKey) {
+          layout[key][meta.sizeKey] = Math.round(Math.max(meta.min, Math.min(meta.max, (orig[meta.sizeKey] || 30) + (dx / stageRect.width) * 140)));
+        } else if (meta.fontKey) {
+          layout[key][meta.fontKey] = Math.round(Math.max(10, Math.min(60, (orig[meta.fontKey] || 24) + (dx / stageRect.width) * 80)));
+        }
+      } else {
+        layout[key].xPct = Math.round(Math.max(5, Math.min(95, orig.xPct + (dx / stageRect.width) * 100)));
+        layout[key].yPct = Math.round(Math.max(3, Math.min(97, orig.yPct + (dy / stageRect.height) * 100)));
+      }
+      el.style.left = layout[key].xPct + '%';
+      el.style.top = layout[key].yPct + '%';
+      if (meta.sizeKey) el.style.width = layout[key][meta.sizeKey] + '%';
+      if (meta.fontKey && !meta.sizeKey) el.style.fontSize = (layout[key][meta.fontKey] * (480 / 800)).toFixed(1) + 'px';
+      renderControls();
+    };
+    const onUp = () => {
+      el.removeEventListener('pointermove', onMove);
+      el.removeEventListener('pointerup', onUp);
+      renderAll();
+    };
+    el.addEventListener('pointermove', onMove);
+    el.addEventListener('pointerup', onUp);
+  });
+}
+
+function updateProp(prop, val, rerenderStage = true) {
+  layout[selectedKey][prop] = val;
+  if (rerenderStage) {
+    renderAll();
+  } else {
+    renderStageOnly();
+    document.getElementById('jsonOut').textContent = JSON.stringify(layout, null, 2);
+  }
+}
+
+function renderControls() {
+  const pillsBox = document.getElementById('elPills');
+  const selBox = document.getElementById('elementSelectorBox');
+  const slidersBox = document.getElementById('slidersBox');
+
+  if (mode === 'REG') {
+    selBox.style.display = 'none';
+    const c = layout.regFull;
+    slidersBox.innerHTML = `
+      <div style="font-weight:800;font-size:12.5px;">Registration Page Watermark</div>
+      <div class="slider-row"><span><strong>Width %</strong></span><input type="range" min="30" max="220" value="${Math.round(c.widthPct)}" oninput="updateProp('widthPct', Number(this.value))" /><span>${Math.round(c.widthPct)}%</span></div>
+      <div class="slider-row"><span><strong>Left X %</strong></span><input type="range" min="5" max="95" value="${Math.round(c.xPct)}" oninput="updateProp('xPct', Number(this.value))" /><span>${Math.round(c.xPct)}%</span></div>
+      <div class="slider-row"><span><strong>Top Y %</strong></span><input type="range" min="5" max="95" value="${Math.round(c.yPct)}" oninput="updateProp('yPct', Number(this.value))" /><span>${Math.round(c.yPct)}%</span></div>
+      <div class="slider-row"><span><strong>Opacity</strong></span><input type="range" min="5" max="90" value="${Math.round((c.opacity ?? 0.28) * 100)}" oninput="updateProp('opacity', Number((this.value/100).toFixed(2)))" /><span>${Math.round((c.opacity ?? 0.28) * 100)}%</span></div>
+    `;
+  } else {
+    selBox.style.display = 'block';
+    pillsBox.innerHTML = PASS_ELEMENTS.map(m =>
+      `<button type="button" class="el-pill ${m.key === selectedKey ? 'active' : ''}" onclick="selectedKey='${m.key}';renderAll();">${m.label}</button>`
+    ).join('');
+
+    const meta = PASS_ELEMENTS.find(m => m.key === selectedKey) || PASS_ELEMENTS[0];
+    const el = layout[selectedKey];
+    slidersBox.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <strong style="font-size:12.5px;">Editing: ${meta.label}</strong>
+        <label style="display:flex;align-items:center;gap:5px;font-size:12px;font-weight:700;cursor:pointer;">
+          <input type="checkbox" ${el.visible !== false ? 'checked' : ''} onchange="updateProp('visible', this.checked)" /> Visible
+        </label>
+      </div>
+      <div class="slider-row"><span><strong>Left X %</strong></span><input type="range" min="5" max="95" value="${Math.round(el.xPct)}" oninput="updateProp('xPct', Number(this.value))" /><span>${Math.round(el.xPct)}%</span></div>
+      <div class="slider-row"><span><strong>Top Y %</strong></span><input type="range" min="3" max="97" value="${Math.round(el.yPct)}" oninput="updateProp('yPct', Number(this.value))" /><span>${Math.round(el.yPct)}%</span></div>
+      ${meta.sizeKey ? `<div class="slider-row"><span><strong>Size %</strong></span><input type="range" min="${meta.min}" max="${meta.max}" value="${Math.round(el[meta.sizeKey])}" oninput="updateProp('${meta.sizeKey}', Number(this.value))" /><span>${Math.round(el[meta.sizeKey])}%</span></div>` : ''}
+      ${meta.fontKey ? `<div class="slider-row"><span><strong>Font px</strong></span><input type="range" min="10" max="60" value="${Math.round(el[meta.fontKey])}" oninput="updateProp('${meta.fontKey}', Number(this.value))" /><span>${Math.round(el[meta.fontKey])}px</span></div>` : ''}
+      ${meta.hasOpacity ? `<div class="slider-row"><span><strong>Opacity</strong></span><input type="range" min="5" max="90" value="${Math.round((el.opacity ?? 0.36) * 100)}" oninput="updateProp('opacity', Number((this.value/100).toFixed(2)))" /><span>${Math.round((el.opacity ?? 0.36) * 100)}%</span></div>` : ''}
+      ${meta.hasText ? `<div><div style="font-size:11px;font-weight:700;margin-bottom:3px;">Text Value (Editable):</div><input class="txt-input" value="${(el.text || '').replace(/"/g, '&quot;')}" oninput="updateProp('text', this.value, false)" /></div>` : ''}
+    `;
+  }
+  document.getElementById('jsonOut').textContent = JSON.stringify(layout, null, 2);
+}
+
+function renderStageOnly() {
+  const t = THEMES[document.getElementById('catSelect').value] || THEMES.GENERAL;
+  const wrap = document.getElementById('stageWrap');
+  const scale = 480 / 800;
+  const L = layout;
+  const sel = (k) => selectedKey === k ? 'selected' : '';
+
+  if (mode === 'PASS') {
+    wrap.innerHTML = `
+      <div class="pass-stage" id="activeStage" style="border-color:${t.accent};">
+        ${L.watermark.visible !== false ? `
+          <div class="pass-el ${sel('watermark')}" data-el="watermark"
+               style="left:${L.watermark.xPct}%;top:${L.watermark.yPct}%;width:${L.watermark.widthPct}%;z-index:1;">
+            <img src="/logo.png" style="opacity:${L.watermark.opacity};" />
+            <div class="resize-handle"></div>
+          </div>` : ''}
+
+        <div class="fg" style="position:absolute;top:0;left:0;right:0;height:9.5%;background:rgba(255,255,255,0.92);border-bottom:1px solid #e2e8f0;z-index:5;"></div>
+        <div class="fg" style="position:absolute;top:9.5%;left:0;right:0;height:0.75%;background:linear-gradient(90deg,${t.start},${t.end});z-index:6;"></div>
+
+        ${L.orgLogo.visible !== false ? `
+          <div class="pass-el ${sel('orgLogo')}" data-el="orgLogo"
+               style="left:${L.orgLogo.xPct}%;top:${L.orgLogo.yPct}%;width:${L.orgLogo.widthPct}%;z-index:10;">
+            <img src="/exhibition/first-circle-logo.png" alt="First Circle" />
+            <div class="resize-handle"></div>
+          </div>` : ''}
+
+        ${L.eventTag.visible !== false ? `
+          <div class="pass-el ${sel('eventTag')}" data-el="eventTag"
+               style="left:${L.eventTag.xPct}%;top:${L.eventTag.yPct}%;font-size:${(L.eventTag.fontSize * scale).toFixed(1)}px;font-weight:800;color:${t.start};white-space:nowrap;z-index:10;">
+            <span>${L.eventTag.text || 'Expo 2027'}</span>
+            <div class="resize-handle"></div>
+          </div>` : ''}
+
+        ${L.name.visible !== false ? `
+          <div class="pass-el ${sel('name')}" data-el="name"
+               style="left:${L.name.xPct}%;top:${L.name.yPct}%;font-size:${(L.name.fontSize * scale).toFixed(1)}px;font-weight:800;color:#0f172a;white-space:nowrap;z-index:12;">
+            <span>${L.name.text || 'Ramesh Gowda'}</span>
+            <div class="resize-handle"></div>
+          </div>` : ''}
+
+        ${L.type.visible !== false ? `
+          <div class="pass-el ${sel('type')}" data-el="type"
+               style="left:${L.type.xPct}%;top:${L.type.yPct}%;font-size:${(L.type.fontSize * scale).toFixed(1)}px;font-weight:700;color:${t.accent};white-space:nowrap;z-index:12;text-align:center;">
+            <span>${L.type.text || `VISITOR (${t.label})`}</span>
+            <div class="resize-handle"></div>
+          </div>` : ''}
+
+        ${L.qr.visible !== false ? `
+          <div class="pass-el ${sel('qr')}" data-el="qr"
+               style="left:${L.qr.xPct}%;top:${L.qr.yPct}%;width:${L.qr.sizePct}%;aspect-ratio:1/1;background:#fff;border:2.5px solid ${t.accent};border-radius:14px;padding:8px;box-shadow:0 2px 10px rgba(15,23,42,0.08);z-index:11;">
+            <img src="${qrSvgDataUri}" style="width:100%;height:100%;" />
+            <div class="resize-handle"></div>
+          </div>` : ''}
+
+        ${L.codeBox.visible !== false ? `
+          <div class="pass-el ${sel('codeBox')}" data-el="codeBox"
+               style="left:${L.codeBox.xPct}%;top:${L.codeBox.yPct}%;width:${L.codeBox.widthPct}%;background:rgba(248,250,252,0.9);border:1.5px solid ${t.ring};border-radius:10px;padding:7px 12px;font-family:monospace;font-size:${(L.codeBox.fontSize * scale * 0.78).toFixed(1)}px;font-weight:900;color:${t.start};text-align:center;white-space:nowrap;z-index:12;">
+            <span>${L.codeBox.text || 'FC-4515  |  PIN: 6126'}</span>
+            <div class="resize-handle"></div>
+          </div>` : ''}
+
+        <div class="fg" style="position:absolute;bottom:0;left:0;right:0;height:8.5%;background:rgba(255,255,255,0.92);border-top:1px solid #e2e8f0;z-index:5;display:flex;justify-content:center;align-items:center;">
+          <span style="font-size:8.5px;font-weight:800;color:#64748b;letter-spacing:0.8px;">POWERED BY</span>
+        </div>
+
+        ${L.spoorthyLogo.visible !== false ? `
+          <div class="pass-el ${sel('spoorthyLogo')}" data-el="spoorthyLogo"
+               style="left:${L.spoorthyLogo.xPct}%;top:${L.spoorthyLogo.yPct}%;width:${L.spoorthyLogo.widthPct}%;z-index:10;">
+            <img src="/exhibition/spoorthy-logo.png" alt="Spoorthy Group" />
+            <div class="resize-handle"></div>
+          </div>` : ''}
+
+        ${L.spandanaLogo.visible !== false ? `
+          <div class="pass-el ${sel('spandanaLogo')}" data-el="spandanaLogo"
+               style="left:${L.spandanaLogo.xPct}%;top:${L.spandanaLogo.yPct}%;width:${L.spandanaLogo.widthPct}%;z-index:10;">
+            <img src="/exhibition/spandana-logo-blue.png" alt="Spandana Innovative Technologies" />
+            <div class="resize-handle"></div>
+          </div>` : ''}
+      </div>`;
+
+    const stageEl = document.getElementById('activeStage');
+    stageEl.querySelectorAll('.pass-el').forEach(node => {
+      attachDragResize(node, node.getAttribute('data-el'), stageEl);
+    });
+  } else {
+    wrap.innerHTML = `
+      <div class="reg-stage" id="activeStage">
+        <div class="pass-el selected" id="wm_regFull"
+             style="left:${L.regFull.xPct}%;top:${L.regFull.yPct}%;width:${L.regFull.widthPct}%;z-index:2;">
+          <img src="/logo.png" style="opacity:${L.regFull.opacity};" />
+          <div class="resize-handle"></div>
+        </div>
+        <div class="fg" style="background:rgba(255,255,255,0.9);border-bottom:1px solid #e2e8f0;padding:10px 16px;display:flex;justify-content:space-between;align-items:center;">
+          <img src="/exhibition/first-circle-logo.png" style="height:37px;object-fit:contain;" />
+          <span style="font-family:system-ui;font-size:10px;font-weight:800;color:#0f766e;background:#ecfdf5;border:1px solid #a7f3d0;padding:2px 8px;border-radius:999px;">EXPO 2027</span>
+        </div>
+        <div class="fg" style="background:linear-gradient(135deg,#0f766e,#1e3a8a);color:#fff;padding:10px;text-align:center;font-size:19px;font-weight:800;">
+          Udyami Vokkaliga Expo 2027
+        </div>
+        <div class="fg" style="padding:16px 18px;display:flex;flex-direction:column;gap:11px;">
+          <div style="background:rgba(240,253,244,0.72);border:1px solid #cbd5e1;border-radius:10px;padding:9px 11px;font-size:12px;">🎙️ Voice-Fill (EN-IN / ಕನ್ನಡ) &bull; 🪪 Card OCR</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+            <div style="border:1px solid #cbd5e1;border-radius:8px;padding:10px;background:rgba(255,255,255,0.72);font-size:15px;font-weight:700;">Full Name *</div>
+            <div style="border:1px solid #cbd5e1;border-radius:8px;padding:10px;background:rgba(255,255,255,0.72);font-size:15px;font-weight:700;">Mobile *</div>
+            <div style="border:1px solid #cbd5e1;border-radius:8px;padding:8px;background:rgba(255,255,255,0.72);font-size:13px;">Designation</div>
+            <div style="border:1px solid #cbd5e1;border-radius:8px;padding:8px;background:rgba(255,255,255,0.72);font-size:13px;">District / Taluk</div>
+          </div>
+          <div style="border:1px solid #cbd5e1;border-radius:9px;padding:8px 11px;background:rgba(248,250,252,0.74);font-size:11.5px;">☐ Terms &amp; DPDP Privacy Policy</div>
+          <div style="background:#4f46e5;color:#fff;padding:11px;border-radius:9px;text-align:center;font-weight:700;">🎟️ Generate Smart Pass</div>
+        </div>
+        <div class="fg" style="background:rgba(255,255,255,0.88);border-top:1px solid #e2e8f0;padding:10px 16px;display:flex;justify-content:space-between;align-items:center;">
+          <img src="/exhibition/spoorthy-logo.png" style="height:34px;object-fit:contain;" />
+          <span style="font-size:9px;font-weight:700;color:#64748b;">POWERED BY</span>
+          <img src="/exhibition/spandana-logo-blue.png" style="height:35px;object-fit:contain;" />
+        </div>
+      </div>`;
+    attachDragResize(document.getElementById('wm_regFull'), 'regFull', document.getElementById('activeStage'));
+  }
+}
+
+function renderAll() {
+  renderStageOnly();
+  renderControls();
+}
+
+function applyToBrowser() {
+  localStorage.setItem('swagatham_pass_layout_v1', JSON.stringify(layout));
+  localStorage.setItem('swagatham_wm_config_v2', JSON.stringify({ passSingle: layout.watermark, regFull: layout.regFull }));
+  document.getElementById('statusMsg').textContent = '✅ Saved in this browser! Refresh your Pass or Registration tab to see it live.';
+}
+
+async function saveToProduction(tokenOverride = null) {
+  applyToBrowser();
+  const token = tokenOverride || localStorage.getItem('swagatham_ex_token') || localStorage.getItem('token') || '';
+  if (!token) {
+    document.getElementById('prodAuthBox').style.display = 'flex';
+    document.getElementById('statusMsg').textContent = '⚠️ Sign in above to push layout directly to Production DB.';
+    return;
+  }
+  try {
+    const res = await fetch(`/api/exhibition/admin/pass-layout/${prodEventId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ passLayout: layout })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.message || 'Save failed');
+    document.getElementById('prodAuthBox').style.display = 'none';
+    document.getElementById('statusMsg').textContent = '🚀 ' + (data.message || 'Saved live to Production!');
+  } catch (err) {
+    document.getElementById('statusMsg').textContent = '⚠️ ' + err.message;
+    if (String(err.message).toLowerCase().includes('auth')) {
+      document.getElementById('prodAuthBox').style.display = 'flex';
+    }
+  }
+}
+
+async function loginAndSaveProduction() {
+  const username = document.getElementById('prodUser').value.trim();
+  const password = document.getElementById('prodPass').value;
+  try {
+    const res = await fetch('/api/exhibition/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.message || 'Login failed');
+    localStorage.setItem('swagatham_ex_token', data.token);
+    localStorage.setItem('swagatham_ex_user', JSON.stringify(data.user));
+    await saveToProduction(data.token);
+  } catch (err) {
+    document.getElementById('statusMsg').textContent = '⚠️ ' + err.message;
+  }
+}
+
+function resetDefaults() {
+  layout = JSON.parse(JSON.stringify(DEFAULT_LAYOUT));
+  localStorage.removeItem('swagatham_pass_layout_v1');
+  localStorage.removeItem('swagatham_wm_config_v2');
+  renderAll();
+  document.getElementById('statusMsg').textContent = '↺ Reset to defaults.';
+}
+
+function copyJson() {
+  navigator.clipboard?.writeText(JSON.stringify(layout, null, 2));
+  document.getElementById('statusMsg').textContent = '📋 Layout JSON copied!';
+}
+
+function loadImg(src) {
+  return new Promise(res => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => res(i); i.onerror = () => res(null); i.src = src; });
+}
+
+async function downloadSamplePng() {
+  const t = THEMES[document.getElementById('catSelect').value] || THEMES.GENERAL;
+  const W = 800, H = 1120, SCALE = 2;
+  const c = document.createElement('canvas'); c.width = W * SCALE; c.height = H * SCALE;
+  const ctx = c.getContext('2d');
+  ctx.scale(SCALE, SCALE);
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+
+  const [org, spoorthy, qr, swFull, sp] = await Promise.all([
+    loadImg('/exhibition/first-circle-logo.png'),
+    loadImg('/exhibition/spoorthy-logo.png'),
+    loadImg(qrSvgDataUri),
+    loadImg('/logo.png'),
+    loadImg('/exhibition/spandana-logo-blue.png')
+  ]);
+
+  const innerW = W - 46, innerH = H - 46;
+  ctx.fillStyle = t.tint; ctx.fillRect(0, 0, W, H);
+  ctx.beginPath(); ctx.roundRect(20, 20, W - 40, H - 40, 24); ctx.fillStyle = '#fff'; ctx.fill(); ctx.strokeStyle = t.accent; ctx.lineWidth = 6; ctx.stroke();
+
+  const L = layout;
+  ctx.save(); ctx.beginPath(); ctx.roundRect(23, 23, innerW, innerH, 20); ctx.clip();
+  if (swFull && L.watermark.visible !== false) {
+    const sW = innerW * (L.watermark.widthPct / 100), sH = sW * (swFull.height / swFull.width);
+    ctx.globalAlpha = L.watermark.opacity;
+    ctx.drawImage(swFull, 23 + innerW * (L.watermark.xPct / 100) - sW / 2, 23 + innerH * (L.watermark.yPct / 100) - sH / 2, sW, sH);
+    ctx.globalAlpha = 1;
+  }
+  ctx.restore();
+
+  const contain = (img, cx, cy, maxW, maxH) => { if (!img) return; const s = Math.min(maxW / img.width, maxH / img.height); const w = img.width * s, h = img.height * s; ctx.drawImage(img, cx - w / 2, cy - h / 2, w, h); };
+  ctx.fillStyle = 'rgba(255,255,255,0.92)'; ctx.fillRect(23, 23, innerW, 96);
+  if (L.orgLogo.visible !== false) contain(org, 23 + innerW * (L.orgLogo.xPct / 100), 23 + innerH * (L.orgLogo.yPct / 100), innerW * (L.orgLogo.widthPct / 100), 73);
+  if (L.eventTag.visible !== false) { ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = t.start; ctx.font = `bold ${L.eventTag.fontSize}px sans-serif`; ctx.fillText(L.eventTag.text || 'Expo 2027', 23 + innerW * (L.eventTag.xPct / 100), 23 + innerH * (L.eventTag.yPct / 100)); }
+  const g = ctx.createLinearGradient(23, 0, W - 23, 0); g.addColorStop(0, t.start); g.addColorStop(1, t.end); ctx.fillStyle = g; ctx.fillRect(23, 119, innerW, 8);
+
+  ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+  if (L.name.visible !== false) { ctx.fillStyle = '#0f172a'; ctx.font = `bold ${L.name.fontSize}px sans-serif`; ctx.fillText(L.name.text || 'Ramesh Gowda', 23 + innerW * (L.name.xPct / 100), 23 + innerH * (L.name.yPct / 100)); }
+  if (L.type.visible !== false) { ctx.fillStyle = t.accent; ctx.font = `bold ${L.type.fontSize}px sans-serif`; ctx.fillText(L.type.text || t.label, 23 + innerW * (L.type.xPct / 100), 23 + innerH * (L.type.yPct / 100)); }
+
+  if (qr && L.qr.visible !== false) {
+    const qS = Math.round(innerW * (L.qr.sizePct / 100)), qX = 23 + innerW * (L.qr.xPct / 100) - qS / 2, qY = 23 + innerH * (L.qr.yPct / 100) - qS / 2;
+    ctx.beginPath(); ctx.roundRect(qX - 16, qY - 16, qS + 32, qS + 32, 20); ctx.fillStyle = 'rgba(255,255,255,0.96)'; ctx.fill(); ctx.strokeStyle = t.ring; ctx.lineWidth = 4; ctx.stroke();
+    ctx.beginPath(); ctx.roundRect(qX - 8, qY - 8, qS + 16, qS + 16, 12); ctx.fillStyle = '#fff'; ctx.fill(); ctx.strokeStyle = t.accent; ctx.lineWidth = 3; ctx.stroke();
+    ctx.drawImage(qr, qX, qY, qS, qS);
+  }
+
+  if (L.codeBox.visible !== false) {
+    const bW = innerW * (L.codeBox.widthPct / 100), bX = 23 + innerW * (L.codeBox.xPct / 100), bY = 23 + innerH * (L.codeBox.yPct / 100);
+    ctx.beginPath(); ctx.roundRect(bX - bW / 2, bY - 31, bW, 62, 14); ctx.fillStyle = 'rgba(248,250,252,0.9)'; ctx.fill(); ctx.strokeStyle = t.ring; ctx.lineWidth = 2.5; ctx.stroke();
+    ctx.fillStyle = t.start; ctx.textBaseline = 'middle'; ctx.font = `bold ${L.codeBox.fontSize}px monospace`; ctx.fillText(L.codeBox.text || 'FC-4515  |  PIN: 6126', bX, bY);
+  }
+
+  const fH = 84; ctx.fillStyle = 'rgba(255,255,255,0.9)'; ctx.fillRect(23, H - 23 - fH, innerW, fH);
+  ctx.strokeStyle = '#e2e8f0'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(23, H - 23 - fH); ctx.lineTo(W - 23, H - 23 - fH); ctx.stroke();
+  if (L.spoorthyLogo.visible !== false) contain(spoorthy, 23 + innerW * (L.spoorthyLogo.xPct / 100), 23 + innerH * (L.spoorthyLogo.yPct / 100), innerW * (L.spoorthyLogo.widthPct / 100), 65);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.fillStyle = '#64748b'; ctx.font = 'bold 13px sans-serif'; ctx.fillText('POWERED BY', W / 2, H - 23 - fH + 48);
+  if (L.spandanaLogo.visible !== false) contain(sp, 23 + innerW * (L.spandanaLogo.xPct / 100), 23 + innerH * (L.spandanaLogo.yPct / 100), innerW * (L.spandanaLogo.widthPct / 100), 67);
+
+  applyToBrowser();
+  const a = document.createElement('a'); a.href = c.toDataURL('image/png'); a.download = 'Swagatham-Custom-HD-Pass.png'; a.click();
+}
+
+(async () => {
+  try {
+    const slug = new URLSearchParams(window.location.search).get('event') || 'first-circle-expo-2027';
+    const res = await fetch(`/api/exhibition/public/event/${encodeURIComponent(slug)}`);
+    if (res.ok) {
+      const ev = await res.json();
+      if (ev?.id) prodEventId = ev.id;
+      if (ev?.branding?.passLayout) {
+        layout = mergeLayout(ev.branding.passLayout);
+        renderAll();
+      }
+    }
+  } catch {}
+})();
+
+renderAll();
+</script>
+</body>
+</html>
