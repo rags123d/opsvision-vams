@@ -19,7 +19,7 @@ import {
   useVoiceFill
 } from './exhibitionI18nVoice.js';
 import { DistrictTalukFields } from './DistrictTalukFields.jsx';
-import { ClearBtn, VisitingCardOcrBar } from './VisitingCardOcrBar.jsx';
+import { ClearBtn, QuickFillBar } from './VisitingCardOcrBar.jsx';
 
 const INITIAL_ASSISTED_FORM = {
   name: '', mobile: '', email: '', company: '', designation: '', district: '', taluk: '', category: 'GENERAL',
@@ -543,26 +543,32 @@ export function ExhibitionConsole({ onExitToCore }) {
       {/* Top Bar */}
       <header style={{
         background: 'var(--bg-card)', borderBottom: '1px solid var(--border-color)',
-        padding: '12px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap'
+        padding: '8px clamp(10px, 2.5vw, 18px)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap'
       }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <img src="/logo.png" alt="Swagatham" style={{ height: '34px' }} />
-          <div>
-            <div style={{ fontWeight: 800, fontSize: '16px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-              Swagatham Exhibition Suite
-              <span className="badge badge-approved" style={{ fontSize: '10px' }}>STANDALONE • {statusInfo?.isolatedDb || 'exhibitions.db'}</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flex: '1 1 200px' }}>
+          <img src="/logo.png" alt="Swagatham" style={{ height: '30px', flexShrink: 0 }} />
+          <div style={{ minWidth: 0 }}>
+            <div
+              title={`STANDALONE • ${statusInfo?.isolatedDb || 'exhibitions.db'}`}
+              style={{ fontWeight: 800, fontSize: 'clamp(14px, 3.8vw, 16px)', display: 'flex', alignItems: 'center', gap: '5px', cursor: 'help' }}
+            >
+              Swagatham Expo
             </div>
-            <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-              {user.name} ({user.role}) {activeEvent ? `• ${activeEvent.name}` : ''}
+            <div
+              title={`${user.name} (${user.role})${activeEvent ? ` • ${activeEvent.name}` : ''}`}
+              style={{ fontSize: '11px', color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
+            >
+              {user.name} &bull; {activeEvent ? activeEvent.name : user.role}
             </div>
           </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-          {events.length > 0 && isAdmin && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+          {events.length > 1 && isAdmin && (
             <select
               className="form-control"
-              style={{ width: 'auto', minWidth: '210px', padding: '6px 10px', fontSize: '12px' }}
+              title="Switch Active Exhibition Event"
+              style={{ maxWidth: '190px', padding: '5px 8px', fontSize: '12px' }}
               value={activeEvent?.id || ''}
               onChange={e => setSelectedEventId(Number(e.target.value))}
             >
@@ -576,17 +582,19 @@ export function ExhibitionConsole({ onExitToCore }) {
                 target="_blank"
                 rel="noreferrer"
                 className="btn-secondary"
-                style={{ fontSize: '12px', textDecoration: 'none' }}
+                title="Open Public Visitor Registration Link"
+                style={{ fontSize: '12px', padding: '5px 9px', textDecoration: 'none', whiteSpace: 'nowrap' }}
               >
-                🔗 Public Reg Link
+                🔗 Reg
               </a>
               <button
                 type="button"
                 className="btn-secondary"
-                style={{ fontSize: '12px' }}
+                title="Show Pre-Registration QR Code"
+                style={{ fontSize: '12px', padding: '5px 9px', whiteSpace: 'nowrap' }}
                 onClick={() => openPreRegQrModal()}
               >
-                📲 Pre-Reg QR
+                📲 QR
               </button>
             </>
           )}
@@ -595,30 +603,43 @@ export function ExhibitionConsole({ onExitToCore }) {
             target="_blank"
             rel="noreferrer"
             className="btn-secondary"
-            style={{ fontSize: '12px', textDecoration: 'none' }}
+            title="Help / Exhibition Guide (EN + ಕನ್ನಡ)"
+            style={{ fontSize: '12px', padding: '5px 9px', textDecoration: 'none', whiteSpace: 'nowrap' }}
           >
-            ❓ Help / Guide (EN + ಕನ್ನಡ)
+            ❓
           </a>
           {onExitToCore && (
-            <button type="button" className="btn-secondary" style={{ fontSize: '12px' }} onClick={onExitToCore}>
-              ← Core VAMS
+            <button
+              type="button"
+              className="btn-secondary"
+              title="Return to Core VAMS"
+              style={{ fontSize: '12px', padding: '5px 9px', whiteSpace: 'nowrap' }}
+              onClick={onExitToCore}
+            >
+              ← VAMS
             </button>
           )}
-          <button type="button" className="btn-secondary" style={{ fontSize: '12px', color: '#ef4444' }} onClick={handleLogout}>
+          <button
+            type="button"
+            className="btn-secondary"
+            title="Sign Out"
+            style={{ fontSize: '12px', padding: '5px 9px', color: '#ef4444', whiteSpace: 'nowrap' }}
+            onClick={handleLogout}
+          >
             Sign Out
           </button>
         </div>
       </header>
 
       {/* Navigation Tabs */}
-      <div style={{ background: 'var(--bg-card)', borderBottom: '1px solid var(--border-color)', padding: '0 20px', display: 'flex', gap: '6px', overflowX: 'auto' }}>
+      <div style={{ background: 'var(--bg-card)', borderBottom: '1px solid var(--border-color)', padding: '0 clamp(8px, 2.5vw, 20px)', display: 'flex', gap: '4px', overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
         {navTabs.map(t => (
           <button
             key={t.id}
             type="button"
             onClick={() => setTab(t.id)}
             style={{
-              padding: '12px 16px', border: 'none', background: 'transparent', cursor: 'pointer', fontSize: '13px', fontWeight: 700, whiteSpace: 'nowrap',
+              padding: '11px 12px', border: 'none', background: 'transparent', cursor: 'pointer', fontSize: '12.5px', fontWeight: 700, whiteSpace: 'nowrap', flexShrink: 0,
               color: tab === t.id ? 'var(--primary)' : 'var(--text-muted)',
               borderBottom: tab === t.id ? '3px solid var(--primary)' : '3px solid transparent'
             }}
@@ -629,7 +650,7 @@ export function ExhibitionConsole({ onExitToCore }) {
       </div>
 
       {/* Main Content */}
-      <main style={{ maxWidth: '1280px', margin: '0 auto', padding: '20px' }}>
+      <main style={{ maxWidth: '1280px', margin: '0 auto', padding: 'clamp(10px, 3vw, 20px)' }}>
 
         {/* ================= GATE SCANNER & ASSISTED DESK ================= */}
         {tab === 'gate' && (
@@ -647,11 +668,23 @@ export function ExhibitionConsole({ onExitToCore }) {
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', gap: '8px', flexWrap: 'wrap' }}>
                   <h3 style={{ margin: 0, fontSize: '16px' }}>⚡ Paperless Gate Entry Validator</h3>
                   <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                    <button type="button" className="btn-secondary" style={{ fontSize: '12px' }} onClick={() => openStandeeQr('WALKIN')}>
-                      📱 Walk-In Counter QR
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      title="Open Walk-In Counter QR Standee"
+                      style={{ fontSize: '12px', padding: '5px 10px' }}
+                      onClick={() => openStandeeQr('WALKIN')}
+                    >
+                      📱 Walk-In QR
                     </button>
-                    <button type="button" className="btn-secondary" style={{ fontSize: '12px' }} onClick={() => openStandeeQr('HOARDING')}>
-                      🪧 Hoarding Self-Reg QR
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      title="Open Hoarding Self-Registration QR"
+                      style={{ fontSize: '12px', padding: '5px 10px' }}
+                      onClick={() => openStandeeQr('HOARDING')}
+                    >
+                      🪧 Hoarding QR
                     </button>
                   </div>
                 </div>
@@ -761,8 +794,10 @@ export function ExhibitionConsole({ onExitToCore }) {
 
               {/* Assisted Counter Card */}
               <div className="card" style={{ padding: '18px', borderRadius: '16px', background: 'var(--bg-card)', border: '1px solid var(--border-color)', minWidth: 0 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '8px' }}>
-                  <h3 style={{ margin: 0, fontSize: '16px' }}>{tx(deskLang, 'assistedTitle')}</h3>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '10px' }}>
+                  <h3 title={tx(deskLang, 'assistedDesc')} style={{ margin: 0, fontSize: '16px', cursor: 'help' }}>
+                    {tx(deskLang, 'assistedTitle')}
+                  </h3>
                   <div style={{ display: 'inline-flex', background: 'var(--bg-card-subtle)', border: '1px solid var(--border-color)', borderRadius: '999px', padding: '2px', gap: '2px' }}>
                     {[{ id: 'en', label: 'EN' }, { id: 'kn', label: 'ಕನ್ನಡ' }].map(o => (
                       <button
@@ -780,40 +815,15 @@ export function ExhibitionConsole({ onExitToCore }) {
                     ))}
                   </div>
                 </div>
-                <p style={{ margin: '0 0 10px', fontSize: '12px', color: 'var(--text-muted)' }}>
-                  {tx(deskLang, 'assistedDesc')}
-                </p>
 
-                {/* Voice-Fill Quick Bar for Walk-In Desk */}
-                <div style={{
-                  background: 'linear-gradient(135deg, rgba(5,150,105,0.08) 0%, rgba(79,70,229,0.08) 100%)',
-                  border: '1px solid var(--border-color)', borderRadius: '10px', padding: '9px 12px', marginBottom: '12px'
-                }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                    <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-main)' }}>
-                      🎙️ {tx(deskLang, 'voiceBarTitle')}
-                    </span>
-                    {deskVoice.listeningField === 'ALL' ? (
-                      <button type="button" className="btn-secondary" style={{ fontSize: '11px', padding: '4px 10px', background: '#fee2e2', color: '#b91c1c', borderColor: '#fca5a5' }} onClick={deskVoice.stopListening}>
-                        {tx(deskLang, 'voiceStopBtn')}
-                      </button>
-                    ) : (
-                      <button type="button" className="btn-primary" style={{ fontSize: '11.5px', padding: '5px 11px', background: '#059669' }} onClick={() => deskVoice.startListening('ALL')}>
-                        {tx(deskLang, 'voiceListenBtn')} ({deskLang === 'kn' ? 'ಕನ್ನಡ' : 'EN-IN'})
-                      </button>
-                    )}
-                  </div>
-                  {deskVoice.listeningField && (
-                    <div style={{ marginTop: '5px', fontSize: '11.5px', fontWeight: 700, color: '#dc2626' }}>
-                      ● {tx(deskLang, 'voiceListening')} {deskVoice.transcript ? `— "${deskVoice.transcript}"` : ''}
-                    </div>
-                  )}
-                  {deskVoice.voiceError && <div style={{ marginTop: '4px', fontSize: '11px', color: '#b45309' }}>{deskVoice.voiceError}</div>}
-                </div>
-
-                {/* Visiting Card OCR Quick Bar */}
+                {/* Unified Voice-Fill & Visiting Card OCR Bar */}
                 <div style={{ marginBottom: '12px' }}>
-                  <VisitingCardOcrBar lang={deskLang} onFill={handleDeskVoiceFill} onClear={clearAssistedForm} />
+                  <QuickFillBar
+                    lang={deskLang}
+                    voice={deskVoice}
+                    onCardFill={handleDeskVoiceFill}
+                    onClear={clearAssistedForm}
+                  />
                 </div>
 
                 {assistedMsg && (
@@ -1006,12 +1016,14 @@ export function ExhibitionConsole({ onExitToCore }) {
         {tab === 'vip' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
             {/* Group QR Creation & Slot-Counter Table (30-40 Capacity) */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '18px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 340px), 1fr))', gap: '18px' }}>
               <div style={{ background: 'var(--bg-card)', borderRadius: '16px', padding: '18px', border: '1px solid var(--border-color)' }}>
-                <h3 style={{ margin: '0 0 6px', fontSize: '16px' }}>🚌 Issue Group / Delegation QR (30–40 Slots)</h3>
-                <p style={{ margin: '0 0 12px', fontSize: '12px', color: 'var(--text-muted)' }}>
-                  For Ministers, Dignitaries, PAs, Busloads &amp; Community Delegations. Each scan increments the slot counter instead of rejecting repeat scans.
-                </p>
+                <h3
+                  title="For Ministers, Dignitaries, PAs, Busloads & Community Delegations. Each scan increments the slot counter instead of rejecting repeat scans."
+                  style={{ margin: '0 0 10px', fontSize: '16px', cursor: 'help' }}
+                >
+                  🚌 Issue Group / Delegation QR <span style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: 500 }}>(30–40)</span>
+                </h3>
                 {groupMsg && <div className="alert-box alert-success" style={{ marginBottom: '10px', fontSize: '12px' }}>{groupMsg}</div>}
                 <form
                   onSubmit={async (e) => {
@@ -1139,7 +1151,7 @@ export function ExhibitionConsole({ onExitToCore }) {
         {/* ================= EXHIBITOR STALL LEAD HUB ================= */}
         {tab === 'exhibitor' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '18px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 320px), 1fr))', gap: '18px' }}>
               {/* Stall Reverse Connect QR */}
               <div style={{ background: 'var(--bg-card)', borderRadius: '16px', padding: '18px', border: '1px solid var(--border-color)', textAlign: 'center' }}>
                 <h3 style={{ margin: '0 0 6px', fontSize: '16px' }}>📱 Reverse Connect Stall QR</h3>
@@ -1285,7 +1297,7 @@ export function ExhibitionConsole({ onExitToCore }) {
         )}
         {tab === 'analytics' && analytics && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '12px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 170px), 1fr))', gap: '12px' }}>
               {[
                 { label: 'Total Registrations', val: analytics.summary.totalRegistrations, color: '#3b82f6' },
                 { label: 'Verified Footfall (Ind + Grp)', val: analytics.summary.totalVerifiedFootfall ?? analytics.summary.totalScans, color: '#059669' },
@@ -1304,7 +1316,7 @@ export function ExhibitionConsole({ onExitToCore }) {
             </div>
 
             {/* Minute-by-Minute Live Pulse & Hourly Peak Chart */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '18px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 340px), 1fr))', gap: '18px' }}>
               <div style={{ background: 'var(--bg-card)', padding: '18px', borderRadius: '16px', border: '1px solid var(--border-color)' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
                   <h3 style={{ margin: 0, fontSize: '15px' }}>⏱️ Minute-by-Minute Live Footfall (IST)</h3>
@@ -1397,7 +1409,7 @@ export function ExhibitionConsole({ onExitToCore }) {
                   setReconForm(p => ({ ...p, dfmd_count: '', cctv_ai_count: '', wifi_device_count: '', gap_notes: '' }));
                   loadAnalytics();
                 }}
-                style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '8px', marginBottom: '12px' }}
+                style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 140px), 1fr))', gap: '8px', marginBottom: '12px' }}
               >
                 <input type="date" className="form-control" value={reconForm.window_date} onChange={e => setReconForm(p => ({ ...p, window_date: e.target.value }))} />
                 <input required className="form-control" placeholder="Window (e.g. 10:00-11:00)" value={reconForm.window_label} onChange={e => setReconForm(p => ({ ...p, window_label: e.target.value }))} />
@@ -1510,7 +1522,7 @@ export function ExhibitionConsole({ onExitToCore }) {
 
         {/* ================= SUPER ADMIN EXHIBITION MASTER DATA ================= */}
         {tab === 'master' && activeEvent && (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '18px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 340px), 1fr))', gap: '18px' }}>
             <div style={{ background: 'var(--bg-card)', padding: '20px', borderRadius: '16px', border: '1px solid var(--border-color)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
                 <h3 style={{ margin: 0, fontSize: '16px' }}>⚙️ Exhibition Master Data</h3>
@@ -1641,7 +1653,7 @@ export function ExhibitionConsole({ onExitToCore }) {
                   <h4 style={{ margin: 0, fontSize: '14px' }}>📐 Adjust QR Pass Elements (Production)</h4>
                   {layoutMsg && <span style={{ fontSize: '11.5px', fontWeight: 700, color: layoutMsg.startsWith('Error') ? '#dc2626' : '#059669' }}>{layoutMsg}</span>}
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '8px', fontSize: '11.5px' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 210px), 1fr))', gap: '8px', fontSize: '11.5px' }}>
                   {[
                     { k: 'qr', prop: 'sizePct', label: 'QR Size %', min: 22, max: 62 },
                     { k: 'orgLogo', prop: 'widthPct', label: 'First Circle Logo %', min: 14, max: 52 },
@@ -1810,7 +1822,7 @@ export function ExhibitionConsole({ onExitToCore }) {
               </div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '18px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 340px), 1fr))', gap: '18px' }}>
               {/* Create Exhibition Event */}
               <div style={{ background: 'var(--bg-card)', padding: '18px', borderRadius: '16px', border: '1px solid var(--border-color)' }}>
                 <h3 style={{ margin: '0 0 10px', fontSize: '15px' }}>➕ Create New Standalone Exhibition</h3>

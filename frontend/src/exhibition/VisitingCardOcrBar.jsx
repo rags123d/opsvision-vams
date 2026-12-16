@@ -18,11 +18,18 @@ export function ClearBtn({ onClick, visible, title = 'Clear field' }) {
 }
 
 /**
- * Visiting Card OCR bar: supports live camera snapshot (cropped to alignment box)
- * and image file upload, extracting Name, Mobile, Email, Company, Designation,
- * District & Taluk via Tesseract.js, plus quick line-assign and Clear controls.
+ * Compact 1-row Quick-Fill toolbar combining Voice-Fill and Visiting Card OCR
+ * with concise icon buttons and full descriptions on mouseover tooltips.
  */
-export function VisitingCardOcrBar({ lang = 'en', onFill, onClear, fontFamily }) {
+export function QuickFillBar({
+  lang = 'en',
+  voice = null,
+  voiceNotice = '',
+  onSelectAltName = null,
+  onCardFill,
+  onClear,
+  fontFamily
+}) {
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const fileInputRef = useRef(null);
@@ -46,7 +53,7 @@ export function VisitingCardOcrBar({ lang = 'en', onFill, onClear, fontFamily })
 
   useEffect(() => () => stopCamera(), []);
 
-  const clearOcr = () => {
+  const clearAll = () => {
     setError('');
     setSummary('');
     setRawText('');
@@ -58,7 +65,6 @@ export function VisitingCardOcrBar({ lang = 'en', onFill, onClear, fontFamily })
   const openCamera = async () => {
     setError('');
     setSummary('');
-    // Pre-warm Tesseract worker while volunteer aligns the card
     warmVisitingCardOcr();
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       fileInputRef.current?.click();
@@ -95,16 +101,12 @@ export function VisitingCardOcrBar({ lang = 'en', onFill, onClear, fontFamily })
       setRawText(text);
       setOcrLines(lines || []);
       const keys = Object.keys(fields);
-      if (!text) {
+      if (!text || keys.length === 0) {
+        if (text) setShowRaw(true);
         setError(tx(lang, 'cardOcrEmpty'));
         return;
       }
-      if (keys.length === 0) {
-        setShowRaw(true);
-        setError(tx(lang, 'cardOcrEmpty'));
-        return;
-      }
-      onFill?.(fields, text);
+      onCardFill?.(fields, text);
       setSummary(`${tx(lang, 'cardOcrOk')} (${keys.join(', ')})`);
     } catch (err) {
       setError('OCR error: ' + (err.message || 'Could not read visiting card'));
@@ -135,66 +137,97 @@ export function VisitingCardOcrBar({ lang = 'en', onFill, onClear, fontFamily })
       val = digits.length >= 10 ? digits.slice(-10) : digits;
     }
     if (!val) return;
-    onFill?.({ [field]: val }, rawText);
+    onCardFill?.({ [field]: val }, rawText);
   };
-
-  const hasOcrState = Boolean(summary || error || rawText);
 
   return (
     <div style={{
-      background: 'rgba(238, 242, 255, 0.72)',
+      background: 'rgba(241, 245, 249, 0.78)',
       border: '1px solid #cbd5e1',
       borderRadius: '10px',
-      padding: '9px 12px',
+      padding: '7px 10px',
       fontFamily
     }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-        <div style={{ minWidth: '160px' }}>
-          <div style={{ fontSize: '12px', fontWeight: 700, color: '#0f172a' }}>🪪 {tx(lang, 'cardOcrTitle')}</div>
-          <div style={{ fontSize: '11px', color: '#475569' }}>{tx(lang, 'cardOcrHint')}</div>
-        </div>
-        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+        <span
+          title={`${tx(lang, 'voiceBarHint')} | ${tx(lang, 'cardOcrHint')}`}
+          style={{ fontSize: '11.5px', fontWeight: 700, color: '#334155', display: 'inline-flex', alignItems: 'center', gap: '4px', cursor: 'help' }}
+        >
+          ⚡ {lang === 'kn' ? 'ತ್ವರಿತ ತುಂಬುವಿಕೆ' : 'Quick Fill'}
+        </span>
+
+        <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap', alignItems: 'center' }}>
+          {voice && (
+            voice.listeningField === 'ALL' ? (
+              <button
+                type="button"
+                className="btn-secondary"
+                title="Stop voice input"
+                style={{ background: '#fee2e2', color: '#b91c1c', borderColor: '#fca5a5', fontSize: '11.5px', padding: '4px 9px', fontFamily }}
+                onClick={voice.stopListening}
+              >
+                ⏹ {lang === 'kn' ? 'ನಿಲ್ಲಿಸಿ' : 'Stop'}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn-primary"
+                title={tx(lang, 'voiceBarHint')}
+                style={{ fontSize: '11.5px', padding: '4px 9px', background: '#059669', fontFamily }}
+                onClick={() => voice.startListening('ALL')}
+              >
+                🎙️ {lang === 'kn' ? 'ಮಾತನಾಡಿ' : 'Speak'}
+              </button>
+            )
+          )}
+
           {!cameraOpen ? (
             <button
               type="button"
               disabled={scanning}
               className="btn-primary"
-              style={{ fontSize: '11.5px', padding: '5px 11px', background: '#4f46e5', fontFamily }}
+              title="Scan Visiting Card (Camera OCR) — snap card to auto-fill Name, Mobile, Company, Role & District"
+              style={{ fontSize: '11.5px', padding: '4px 9px', background: '#4f46e5', fontFamily }}
               onClick={openCamera}
             >
-              {tx(lang, 'cardOcrCameraBtn')}
+              📷 {lang === 'kn' ? 'ಕಾರ್ಡ್' : 'Card'}
             </button>
           ) : (
             <button
               type="button"
               className="btn-secondary"
-              style={{ fontSize: '11.5px', padding: '5px 10px', fontFamily }}
+              title="Close camera"
+              style={{ fontSize: '11.5px', padding: '4px 9px', fontFamily }}
               onClick={stopCamera}
             >
-              {tx(lang, 'cardOcrCancelBtn')}
+              ✕
             </button>
           )}
+
           <button
             type="button"
             disabled={scanning}
             className="btn-secondary"
-            style={{ fontSize: '11.5px', padding: '5px 10px', fontFamily }}
+            title="Upload Visiting Card Image (OCR)"
+            style={{ fontSize: '11.5px', padding: '4px 9px', fontFamily }}
             onClick={() => { warmVisitingCardOcr(); fileInputRef.current?.click(); }}
           >
-            {tx(lang, 'cardOcrUploadBtn')}
+            🖼️ {lang === 'kn' ? 'ಫೋಟೋ' : 'Photo'}
           </button>
-          {(hasOcrState || onClear) && (
+
+          {onClear && (
             <button
               type="button"
               disabled={scanning}
               className="btn-secondary"
-              title="Clear scanned values and reset"
-              style={{ fontSize: '11.5px', padding: '5px 10px', color: '#b91c1c', borderColor: '#fecaca', background: '#fef2f2', fontFamily }}
-              onClick={clearOcr}
+              title="Clear filled details"
+              style={{ fontSize: '11.5px', padding: '4px 8px', color: '#b91c1c', borderColor: '#fecaca', background: '#fef2f2', fontFamily }}
+              onClick={clearAll}
             >
-              {tx(lang, 'cardOcrClearBtn')}
+              🗑️
             </button>
           )}
+
           <input
             ref={fileInputRef}
             type="file"
@@ -205,25 +238,47 @@ export function VisitingCardOcrBar({ lang = 'en', onFill, onClear, fontFamily })
         </div>
       </div>
 
+      {/* Live Feedback Areas (only shown when active) */}
+      {voice?.listeningField && (
+        <div style={{ marginTop: '6px', fontSize: '11.5px', fontWeight: 700, color: '#dc2626' }}>
+          ● {tx(lang, 'voiceListening')} {voice.transcript ? `— "${voice.transcript}"` : ''}
+        </div>
+      )}
+      {voice?.voiceError && <div style={{ marginTop: '5px', fontSize: '11px', color: '#b45309' }}>{voice.voiceError}</div>}
+      {voiceNotice && !voice?.listeningField && (
+        <div style={{ marginTop: '5px', fontSize: '11px', fontWeight: 700, color: '#047857', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+          <span>✅ {voiceNotice}</span>
+          {onSelectAltName && voice?.altNames?.length > 0 && (
+            <span style={{ color: '#475569', fontWeight: 400 }}>
+              Alt:
+              {voice.altNames.map(alt => (
+                <button
+                  key={alt}
+                  type="button"
+                  onClick={() => onSelectAltName(alt)}
+                  style={{ marginLeft: '4px', background: '#fff', border: '1px solid #cbd5e1', borderRadius: '999px', padding: '1px 8px', fontSize: '11px', cursor: 'pointer', color: '#0f172a', fontFamily }}
+                >
+                  {alt}
+                </button>
+              ))}
+            </span>
+          )}
+        </div>
+      )}
+
       {cameraOpen && (
-        <div style={{ marginTop: '10px', display: 'flex', flexDirection: 'column', gap: '8px', alignItems: 'flex-start' }}>
+        <div style={{ marginTop: '8px', display: 'flex', flexDirection: 'column', gap: '7px', alignItems: 'flex-start' }}>
           <div style={{ position: 'relative', borderRadius: '12px', overflow: 'hidden', background: '#0f172a', border: '2px solid #4f46e5', width: '100%', maxWidth: '420px', aspectRatio: '16 / 10' }}>
             <video ref={videoRef} playsInline muted style={{ width: '100%', height: '100%', display: 'block', objectFit: 'cover' }} />
             <div style={{
               position: 'absolute', inset: '10% 7%', border: '2px dashed rgba(255,255,255,0.88)', borderRadius: '10px', pointerEvents: 'none'
             }} />
-            <div style={{
-              position: 'absolute', bottom: '6px', left: '10px', right: '10px', textAlign: 'center',
-              background: 'rgba(15,23,42,0.78)', color: '#fff', fontSize: '10.5px', padding: '3px 8px', borderRadius: '999px'
-            }}>
-              Fill the dashed rectangle with the card (good light, no glare)
-            </div>
           </div>
           <button
             type="button"
             disabled={scanning}
             className="btn-primary"
-            style={{ fontSize: '12.5px', padding: '7px 14px', background: '#4f46e5', fontFamily }}
+            style={{ fontSize: '12px', padding: '6px 12px', background: '#4f46e5', fontFamily }}
             onClick={captureFromVideo}
           >
             {scanning ? `${tx(lang, 'cardOcrScanning')} ${progress}%` : tx(lang, 'cardOcrCaptureBtn')}
@@ -244,7 +299,7 @@ export function VisitingCardOcrBar({ lang = 'en', onFill, onClear, fontFamily })
       )}
 
       {summary && (
-        <div style={{ marginTop: '6px', fontSize: '11.5px', fontWeight: 700, color: '#047857', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+        <div style={{ marginTop: '6px', fontSize: '11px', fontWeight: 700, color: '#047857', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
           <span>✅ {summary}</span>
           {rawText && (
             <button
@@ -266,7 +321,7 @@ export function VisitingCardOcrBar({ lang = 'en', onFill, onClear, fontFamily })
           display: 'flex', flexDirection: 'column', gap: '4px'
         }}>
           <div style={{ fontWeight: 700, color: '#475569', fontSize: '10.5px' }}>
-            Tap a button beside any scanned line to quickly assign it:
+            Tap a button beside any scanned line to assign it:
           </div>
           {ocrLines.map((line, idx) => (
             <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px', padding: '3px 0', borderBottom: '1px dashed #e2e8f0' }}>
@@ -298,3 +353,6 @@ export function VisitingCardOcrBar({ lang = 'en', onFill, onClear, fontFamily })
     </div>
   );
 }
+
+// Backwards-compatible alias if imported directly
+export const VisitingCardOcrBar = QuickFillBar;

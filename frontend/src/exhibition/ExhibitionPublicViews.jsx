@@ -9,7 +9,7 @@ import {
   useVoiceFill
 } from './exhibitionI18nVoice.js';
 import { DistrictTalukFields } from './DistrictTalukFields.jsx';
-import { ClearBtn, VisitingCardOcrBar } from './VisitingCardOcrBar.jsx';
+import { ClearBtn, QuickFillBar } from './VisitingCardOcrBar.jsx';
 
 const INITIAL_PUBLIC_FORM = {
   name: '',
@@ -66,11 +66,11 @@ function ExpoScheduleAccordion({ lang, event }) {
     : (event?.start_date && event?.end_date ? `${event.start_date} to ${event.end_date}` : tx('en', 'datesDefault'));
   return (
     <div style={{ background: 'rgba(248, 250, 252, 0.74)', border: '1px solid var(--border-color)', borderRadius: '12px', padding: '10px 14px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-        <span style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--text-main)' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+        <span style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--text-main)', flex: 1, minWidth: 0 }}>
           {tx(lang, 'scheduleBtn')}
         </span>
-        <button type="button" className="btn-secondary" style={{ padding: '4px 10px', fontSize: '11px' }} onClick={() => setOpen(!open)}>
+        <button type="button" className="btn-secondary" style={{ padding: '4px 10px', fontSize: '11px', flexShrink: 0, whiteSpace: 'nowrap' }} onClick={() => setOpen(!open)}>
           {open ? (lang === 'kn' ? 'ಮುಚ್ಚಿ' : 'Hide') : (lang === 'kn' ? 'ವಿವರ ನೋಡಿ' : 'View Schedule')}
         </button>
       </div>
@@ -252,7 +252,7 @@ export function ExhibitionRegisterView({ slug = 'first-circle-expo-2027', isWalk
   const wmReg = mergePassLayout(event?.branding?.passLayout || null).regFull || getSavedWatermarkConfig().regFull;
 
   return (
-    <div style={{ minHeight: '100vh', background: 'var(--bg-app)', padding: '18px 14px', display: 'flex', justifyContent: 'center', alignItems: 'flex-start', fontFamily: TIMES_FONT }}>
+    <div style={{ minHeight: '100vh', background: 'var(--bg-app)', padding: 'clamp(8px, 2.5vw, 18px) clamp(8px, 2vw, 14px)', display: 'flex', justifyContent: 'center', alignItems: 'flex-start', fontFamily: TIMES_FONT }}>
       <div style={{ position: 'relative', width: '100%', maxWidth: '640px', background: '#ffffff', borderRadius: '20px', boxShadow: 'var(--shadow-xl)', overflow: 'hidden', border: '1px solid var(--border-color)' }}>
         {/* Full-Page Swagatham Watermark Layer */}
         <img
@@ -278,7 +278,7 @@ export function ExhibitionRegisterView({ slug = 'first-circle-expo-2027', isWalk
           zIndex: 1,
           background: 'rgba(255,255,255,0.90)',
           borderBottom: '1px solid #e2e8f0',
-          padding: '9px 18px',
+          padding: '8px 14px',
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
@@ -289,34 +289,40 @@ export function ExhibitionRegisterView({ slug = 'first-circle-expo-2027', isWalk
             <img
               src={event?.branding?.organizerLogo || '/exhibition/first-circle-logo.png'}
               alt={event?.organizer_name || 'First Circle'}
-              style={{ height: '42px', maxWidth: '190px', objectFit: 'contain' }}
+              style={{ height: 'clamp(34px, 9vw, 42px)', maxWidth: 'min(190px, 52vw)', objectFit: 'contain' }}
             />
-            <span style={{
-              fontFamily: 'system-ui, sans-serif',
-              fontSize: '10.5px',
-              fontWeight: 800,
-              color: isWalkIn ? '#047857' : '#0f766e',
-              background: '#ecfdf5',
-              border: '1px solid #a7f3d0',
-              padding: '2px 8px',
-              borderRadius: '999px',
-              whiteSpace: 'nowrap'
-            }}>
-              {isWalkIn ? `WALK-IN • ${counterName}` : 'EXPO 2027'}
-            </span>
+            {isWalkIn && (
+              <span
+                title={`Walk-In Counter: ${counterName}`}
+                style={{
+                  fontFamily: 'system-ui, sans-serif',
+                  fontSize: '10px',
+                  fontWeight: 800,
+                  color: '#047857',
+                  background: '#ecfdf5',
+                  border: '1px solid #a7f3d0',
+                  padding: '2px 8px',
+                  borderRadius: '999px',
+                  whiteSpace: 'nowrap'
+                }}
+              >
+                WALK-IN
+              </span>
+            )}
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', marginLeft: 'auto', fontFamily: 'system-ui, sans-serif' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap', marginLeft: 'auto', fontFamily: 'system-ui, sans-serif' }}>
             <LanguageToggle lang={lang} onChange={setLang} light />
             <a
               href="/exhibition/guide.html"
               target="_blank"
               rel="noreferrer"
-              style={{ background: 'rgba(255,255,255,0.92)', color: '#334155', border: '1px solid #cbd5e1', borderRadius: '8px', padding: '4px 9px', fontSize: '11.5px', textDecoration: 'none', fontWeight: 700, whiteSpace: 'nowrap' }}
+              title={lang === 'kn' ? 'ಸಹಾಯ ಮತ್ತು ಮಾರ್ಗದರ್ಶಿ' : 'Help & User Guide'}
+              style={{ background: 'rgba(255,255,255,0.92)', color: '#334155', border: '1px solid #cbd5e1', borderRadius: '8px', padding: '4px 8px', fontSize: '11.5px', textDecoration: 'none', fontWeight: 700, whiteSpace: 'nowrap' }}
             >
-              {lang === 'kn' ? '❓ ಸಹಾಯ' : '❓ Guide'}
+              ❓
             </a>
             {onBackHome && (
-              <button type="button" onClick={onBackHome} style={{ background: 'rgba(255,255,255,0.92)', color: '#334155', border: '1px solid #cbd5e1', borderRadius: '8px', padding: '4px 9px', cursor: 'pointer', fontSize: '11.5px', fontWeight: 700, whiteSpace: 'nowrap' }}>
+              <button type="button" title="Back to Portal Home" onClick={onBackHome} style={{ background: 'rgba(255,255,255,0.92)', color: '#334155', border: '1px solid #cbd5e1', borderRadius: '8px', padding: '4px 8px', cursor: 'pointer', fontSize: '11.5px', fontWeight: 700, whiteSpace: 'nowrap' }}>
                 {tx(lang, 'portalHome')}
               </button>
             )}
@@ -337,66 +343,13 @@ export function ExhibitionRegisterView({ slug = 'first-circle-expo-2027', isWalk
           </h2>
         </div>
 
-        <div style={{ position: 'relative', zIndex: 1, padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: '13px' }}>
+        <div style={{ position: 'relative', zIndex: 1, padding: 'clamp(12px, 3.5vw, 18px) clamp(12px, 4vw, 20px)', display: 'flex', flexDirection: 'column', gap: '12px' }}>
           {loading ? (
             <p style={{ textAlign: 'center', color: 'var(--text-muted)' }}>{tx(lang, 'loadingEvent')}</p>
           ) : error && !event ? (
             <div className="alert-box alert-error">{error}</div>
           ) : (
-            <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '13px' }}>
-              {/* Compact Voice-Fill Bar (Indian EN + Kannada Speech) */}
-              <div style={{
-                background: 'rgba(240, 253, 244, 0.72)',
-                border: '1px solid #cbd5e1', borderRadius: '12px', padding: '10px 12px'
-              }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-                  <div style={{ minWidth: '180px' }}>
-                    <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#0f172a' }}>🎙️ {tx(lang, 'voiceBarTitle')}</div>
-                    <div style={{ fontSize: '11px', color: '#475569' }}>{tx(lang, 'voiceBarHint')}</div>
-                  </div>
-                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                    {voice.listeningField === 'ALL' ? (
-                      <button type="button" className="btn-secondary" style={{ background: '#fee2e2', color: '#b91c1c', borderColor: '#fca5a5', fontSize: '12px', padding: '6px 12px', fontFamily: TIMES_FONT }} onClick={voice.stopListening}>
-                        {tx(lang, 'voiceStopBtn')}
-                      </button>
-                    ) : (
-                      <button type="button" className="btn-primary" style={{ fontSize: '12px', padding: '6px 13px', background: '#059669', fontFamily: TIMES_FONT }} onClick={() => voice.startListening('ALL')}>
-                        {tx(lang, 'voiceListenBtn')} ({lang === 'kn' ? 'ಕನ್ನಡ' : 'EN-IN'})
-                      </button>
-                    )}
-                  </div>
-                </div>
-                {voice.listeningField && (
-                  <div style={{ marginTop: '6px', fontSize: '11.5px', fontWeight: 700, color: '#dc2626' }}>
-                    ● {tx(lang, 'voiceListening')} {voice.transcript ? `— "${voice.transcript}"` : ''}
-                  </div>
-                )}
-                {voice.voiceError && <div style={{ marginTop: '5px', fontSize: '11px', color: '#b45309' }}>{voice.voiceError}</div>}
-                {voiceFilledNotice && !voice.listeningField && (
-                  <div style={{ marginTop: '5px', fontSize: '11px', fontWeight: 700, color: '#047857', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                    <span>✅ {voiceFilledNotice}</span>
-                    {voice.altNames?.length > 0 && (
-                      <span style={{ color: '#475569', fontWeight: 400 }}>
-                        Alt:
-                        {voice.altNames.map(alt => (
-                          <button
-                            key={alt}
-                            type="button"
-                            onClick={() => setForm(p => ({ ...p, name: alt }))}
-                            style={{ marginLeft: '4px', background: '#fff', border: '1px solid #cbd5e1', borderRadius: '999px', padding: '1px 8px', fontSize: '11px', cursor: 'pointer', color: '#0f172a', fontFamily: TIMES_FONT }}
-                          >
-                            {alt}
-                          </button>
-                        ))}
-                      </span>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {/* Visiting Card OCR Bar */}
-              <VisitingCardOcrBar lang={lang} onFill={handleCardOcrPatch} onClear={clearPublicForm} fontFamily={TIMES_FONT} />
-
+            <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               {error && <div className="alert-box alert-error" style={{ fontSize: '12.5px' }}>{error}</div>}
               {alreadyRegMsg && <div className="alert-box" style={{ background: 'var(--warning-light)', color: '#92400e', border: '1px solid var(--warning-border)', fontSize: '12.5px' }}>{alreadyRegMsg}</div>}
 
@@ -446,6 +399,17 @@ export function ExhibitionRegisterView({ slug = 'first-circle-expo-2027', isWalk
                       </button>
                     )}
                   </div>
+                </div>
+                <div className="form-group full-width">
+                  <QuickFillBar
+                    lang={lang}
+                    voice={voice}
+                    voiceNotice={voiceFilledNotice}
+                    onSelectAltName={alt => setForm(p => ({ ...p, name: alt }))}
+                    onCardFill={handleCardOcrPatch}
+                    onClear={clearPublicForm}
+                    fontFamily={TIMES_FONT}
+                  />
                 </div>
                 {isWalkIn && !showOptionalWalkIn && (
                   <div className="form-group full-width">
@@ -534,10 +498,10 @@ export function ExhibitionRegisterView({ slug = 'first-circle-expo-2027', isWalk
               </div>
 
               <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                <button type="submit" className="btn-primary" style={{ flex: '1 1 220px', padding: '13px', fontSize: '16px', fontWeight: 700, fontFamily: TIMES_FONT }} disabled={submitting}>
+                <button type="submit" className="btn-primary" style={{ flex: '2 1 190px', padding: '13px', fontSize: '16px', fontWeight: 700, fontFamily: TIMES_FONT }} disabled={submitting}>
                   {submitting ? tx(lang, 'submitGenerating') : (isWalkIn ? tx(lang, 'submitWalkIn') : tx(lang, 'submitPreReg'))}
                 </button>
-                <button type="button" className="btn-secondary" style={{ padding: '13px 16px', fontSize: '14px', fontWeight: 700, color: '#b91c1c', borderColor: '#fecaca', background: '#fef2f2', fontFamily: TIMES_FONT }} onClick={clearPublicForm}>
+                <button type="button" className="btn-secondary" style={{ flex: '1 1 110px', padding: '13px 14px', fontSize: '14px', fontWeight: 700, color: '#b91c1c', borderColor: '#fecaca', background: '#fef2f2', fontFamily: TIMES_FONT }} onClick={clearPublicForm}>
                   {tx(lang, 'clearFormBtn')}
                 </button>
               </div>
@@ -595,15 +559,25 @@ export function ExhibitionRegisterView({ slug = 'first-circle-expo-2027', isWalk
           </div>
         )}
 
-        {/* Slim 2-Logo Micro Footer: Partner Spoorthy Group + Powered by Spandana */}
-        <div style={{ position: 'relative', zIndex: 1, background: 'rgba(255,255,255,0.88)', borderTop: '1px solid var(--border-color)', padding: '9px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span style={{ fontFamily: 'system-ui, sans-serif', fontSize: '9px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.6px' }}>Partner</span>
-            <img src="/exhibition/spoorthy-logo.png" alt="Spoorthy Group" style={{ height: '37px', maxWidth: '158px', objectFit: 'contain' }} />
+        {/* Horizontal 2-Logo Micro Footer: Partner Spoorthy Group + Powered by Spandana (stays side-by-side on mobile) */}
+        <div style={{
+          position: 'relative',
+          zIndex: 1,
+          background: 'rgba(255,255,255,0.90)',
+          borderTop: '1px solid var(--border-color)',
+          padding: '10px 14px',
+          display: 'grid',
+          gridTemplateColumns: '1fr 1fr',
+          alignItems: 'center',
+          gap: '10px'
+        }}>
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '2px', minWidth: 0 }}>
+            <span style={{ fontFamily: 'system-ui, sans-serif', fontSize: '8px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.7px' }}>Partner</span>
+            <img src="/exhibition/spoorthy-logo.png" alt="Spoorthy Group" style={{ height: 'clamp(30px, 8.5vw, 38px)', maxWidth: '100%', objectFit: 'contain' }} />
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span style={{ fontFamily: 'system-ui, sans-serif', fontSize: '9px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.6px' }}>Powered by</span>
-            <img src={event?.branding?.spandanaLogo === '/exhibition/spandana-logo.png' ? '/exhibition/spandana-logo-blue.png' : (event?.branding?.spandanaLogo || '/exhibition/spandana-logo-blue.png')} alt="Spandana Innovative Technologies" style={{ height: '38px', maxWidth: '168px', objectFit: 'contain' }} />
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px', minWidth: 0 }}>
+            <span style={{ fontFamily: 'system-ui, sans-serif', fontSize: '8px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.7px' }}>Powered by</span>
+            <img src={event?.branding?.spandanaLogo === '/exhibition/spandana-logo.png' ? '/exhibition/spandana-logo-blue.png' : (event?.branding?.spandanaLogo || '/exhibition/spandana-logo-blue.png')} alt="Spandana Innovative Technologies" style={{ height: 'clamp(30px, 8.5vw, 39px)', maxWidth: '100%', objectFit: 'contain' }} />
           </div>
         </div>
       </div>
@@ -768,23 +742,23 @@ export function DigitalSmartPassView({ passToken, justCheckedIn = false, initial
   const shareUrl = `${window.location.origin}/?exhibitionPass=${v.passToken}`;
 
   return (
-    <div style={{ minHeight: '100vh', background: 'var(--bg-app)', padding: '18px 12px', display: 'flex', justifyContent: 'center' }}>
+    <div style={{ minHeight: '100vh', background: 'var(--bg-app)', padding: 'clamp(8px, 2.5vw, 18px) clamp(8px, 2vw, 12px)', display: 'flex', justifyContent: 'center' }}>
       <div style={{ width: '100%', maxWidth: '580px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
         {/* Live Green Walk-in Entry Flash Banner */}
         {(justCheckedIn || v.entryStatus === 'CHECKED_IN') && !v.dpdpErased && (
           <div style={{
             background: v.isVip ? 'linear-gradient(135deg, #b45309 0%, #d97706 100%)' : 'linear-gradient(135deg, #059669 0%, #10b981 100%)',
-            color: '#fff', borderRadius: '16px', padding: '16px 20px', boxShadow: 'var(--shadow-lg)',
-            display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px'
+            color: '#fff', borderRadius: '16px', padding: '14px 16px', boxShadow: 'var(--shadow-lg)',
+            display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap'
           }}>
-            <div>
-              <div style={{ fontSize: '12px', fontWeight: 700, letterSpacing: '0.8px', textTransform: 'uppercase' }}>
+            <div style={{ minWidth: 0, flex: '1 1 180px' }}>
+              <div style={{ fontSize: '11.5px', fontWeight: 700, letterSpacing: '0.8px', textTransform: 'uppercase' }}>
                 {v.isVip ? tx(lang, 'vipEntryActive') : tx(lang, 'entryVerified')}
               </div>
-              <div style={{ fontSize: '18px', fontWeight: 800 }}>{tx(lang, 'welcomePassTitle', { name: v.name })}</div>
+              <div style={{ fontSize: 'clamp(16px, 4.5vw, 18px)', fontWeight: 800 }}>{tx(lang, 'welcomePassTitle', { name: v.name })}</div>
               <div style={{ fontSize: '12px', opacity: 0.9 }}>{tx(lang, 'entriesLabel')}: {v.entryCount} &bull; {formatIstShort(v.lastEntryAt || new Date())}</div>
             </div>
-            <div style={{ fontSize: '26px', fontWeight: 900, fontFamily: 'var(--font-mono)', background: 'rgba(255,255,255,0.2)', padding: '6px 12px', borderRadius: '10px', whiteSpace: 'nowrap' }}>
+            <div style={{ fontSize: 'clamp(18px, 5vw, 25px)', fontWeight: 900, fontFamily: 'var(--font-mono)', background: 'rgba(255,255,255,0.2)', padding: '6px 12px', borderRadius: '10px', whiteSpace: 'nowrap' }}>
               {v.expressCode}
             </div>
           </div>
@@ -809,9 +783,10 @@ export function DigitalSmartPassView({ passToken, justCheckedIn = false, initial
                   href="/exhibition/guide.html"
                   target="_blank"
                   rel="noreferrer"
-                  style={{ background: 'rgba(255,255,255,0.18)', color: '#fff', border: '1px solid rgba(255,255,255,0.35)', borderRadius: '8px', padding: '5px 9px', fontSize: '11.5px', textDecoration: 'none', fontWeight: 700, whiteSpace: 'nowrap' }}
+                  title={lang === 'kn' ? 'ಸಹಾಯ / ಬಳಕೆದಾರ ಮಾರ್ಗದರ್ಶಿ' : 'Help / Exhibition Guide'}
+                  style={{ background: 'rgba(255,255,255,0.18)', color: '#fff', border: '1px solid rgba(255,255,255,0.35)', borderRadius: '8px', padding: '4px 8px', fontSize: '12px', textDecoration: 'none', fontWeight: 700, whiteSpace: 'nowrap' }}
                 >
-                  {lang === 'kn' ? '❓ ಸಹಾಯ' : '❓ Guide'}
+                  ❓
                 </a>
               </div>
             </div>
@@ -845,7 +820,7 @@ export function DigitalSmartPassView({ passToken, justCheckedIn = false, initial
             ))}
           </div>
 
-          <div style={{ padding: '20px' }}>
+          <div style={{ padding: 'clamp(12px, 3.5vw, 20px)' }}>
             {msg && <div className="alert-box alert-success" style={{ marginBottom: '12px' }}>{msg}</div>}
             {err && <div className="alert-box alert-error" style={{ marginBottom: '12px' }}>{err}</div>}
 
@@ -869,38 +844,46 @@ export function DigitalSmartPassView({ passToken, justCheckedIn = false, initial
                     subline={`${v.designation ? `${v.designation} • ` : ''}${v.company || (lang === 'kn' ? 'ಸ್ವತಂತ್ರ ಸಂದರ್ಶಕ' : 'Independent Visitor')}${(v.taluk || v.district) ? ` • ${[v.taluk, v.district].filter(Boolean).join(', ')}` : ''}`}
                     accentColor={halo.accent}
                   >
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginTop: '4px' }}>
-                      <div style={{ background: 'rgba(238, 242, 255, 0.72)', padding: '9px', borderRadius: '12px', border: `1px solid ${halo.ring}` }}>
-                        <div style={{ fontSize: '10px', color: '#475569', fontWeight: 700 }}>{tx(lang, 'expressEntryCode')}</div>
-                        <div style={{ fontSize: '21px', fontWeight: 900, fontFamily: 'var(--font-mono)', color: halo.start }}>{v.expressCode}</div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'clamp(6px, 2vw, 10px)', marginTop: '4px' }}>
+                      <div style={{ background: 'rgba(238, 242, 255, 0.78)', padding: 'clamp(6px, 2vw, 9px)', borderRadius: '12px', border: `1px solid ${halo.ring}` }}>
+                        <div style={{ fontSize: 'clamp(8px, 2.2vw, 10px)', color: '#475569', fontWeight: 700 }}>{tx(lang, 'expressEntryCode')}</div>
+                        <div style={{ fontSize: 'clamp(14px, 4.5vw, 21px)', fontWeight: 900, fontFamily: 'var(--font-mono)', color: halo.start }}>{v.expressCode}</div>
                       </div>
-                      <div style={{ background: 'rgba(248, 250, 252, 0.72)', padding: '9px', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-                        <div style={{ fontSize: '10px', color: '#475569', fontWeight: 700 }}>{tx(lang, 'stallSharePin')}</div>
-                        <div style={{ fontSize: '21px', fontWeight: 900, fontFamily: 'var(--font-mono)', color: '#059669' }}>{v.sharePin}</div>
+                      <div style={{ background: 'rgba(248, 250, 252, 0.78)', padding: 'clamp(6px, 2vw, 9px)', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
+                        <div style={{ fontSize: 'clamp(8px, 2.2vw, 10px)', color: '#475569', fontWeight: 700 }}>{tx(lang, 'stallSharePin')}</div>
+                        <div style={{ fontSize: 'clamp(14px, 4.5vw, 21px)', fontWeight: 900, fontFamily: 'var(--font-mono)', color: '#059669' }}>{v.sharePin}</div>
                       </div>
                     </div>
                   </BrandedQrCard>
 
                   <div style={{ display: 'flex', gap: '8px', marginTop: '14px', flexWrap: 'wrap' }}>
-                    <button type="button" className="btn-primary" style={{ flex: '1 1 160px', background: halo.accent }} onClick={downloadPassPng}>
-                      {tx(lang, 'savePngBtn')}
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      title={tx(lang, 'savePngBtn')}
+                      style={{ flex: '1 1 100px', background: halo.accent, padding: '10px 12px', fontSize: '13px' }}
+                      onClick={downloadPassPng}
+                    >
+                      ⬇️ {lang === 'kn' ? 'ಉಳಿಸಿ' : 'Save PNG'}
                     </button>
                     <button
                       type="button"
                       className="btn-primary"
                       disabled={waSharing}
+                      title={tx(lang, 'whatsappShareBtn')}
                       onClick={sharePassOnWhatsApp}
-                      style={{ flex: '1 1 150px', background: '#16a34a', boxShadow: '0 4px 12px rgba(22,163,74,0.28)' }}
+                      style={{ flex: '1 1 100px', background: '#16a34a', boxShadow: '0 4px 12px rgba(22,163,74,0.28)', padding: '10px 12px', fontSize: '13px' }}
                     >
-                      {waSharing ? '...' : tx(lang, 'whatsappShareBtn')}
+                      {waSharing ? '...' : (lang === 'kn' ? '💬 ಹಂಚಿ' : '💬 WhatsApp')}
                     </button>
                     <button
                       type="button"
                       className="btn-secondary"
-                      style={{ flex: '1 1 120px' }}
+                      title={tx(lang, 'copyLinkBtn')}
+                      style={{ flex: '1 1 90px', padding: '10px 12px', fontSize: '13px' }}
                       onClick={() => { navigator.clipboard?.writeText(shareUrl); setCopied(true); setTimeout(() => setCopied(false), 2000); }}
                     >
-                      {copied ? tx(lang, 'copiedBtn') : tx(lang, 'copyLinkBtn')}
+                      {copied ? tx(lang, 'copiedBtn') : (lang === 'kn' ? '🔗 ನಕಲಿಸಿ' : '🔗 Copy')}
                     </button>
                   </div>
 
