@@ -346,7 +346,7 @@ function getSmtpConfig() {
   };
 }
 
-async function sendEmail({ to, subject, html, text, meta = null }) {
+async function sendEmail({ to, subject, html, text, meta = null, attachments: extraAttachments = [] }) {
   if (!to || !to.includes('@')) {
     console.log(`[VAMS EMAIL SKIPPED] No valid email provided: "${to}"`);
     return { success: false, reason: 'Invalid or missing recipient email' };
@@ -447,6 +447,10 @@ async function sendEmail({ to, subject, html, text, meta = null }) {
     }
     if (html && html.includes('cid:swagatham_watermark')) {
       attachments.push({ filename: 'swagatham_watermark.png', path: watermarkPath, cid: 'swagatham_watermark' });
+    }
+
+    if (Array.isArray(extraAttachments) && extraAttachments.length > 0) {
+      attachments.push(...extraAttachments);
     }
 
     const info = await transporter.sendMail({
@@ -2530,7 +2534,7 @@ app.get('/api/public/email-preview', (req, res) => {
   res.send(html);
 });
 
-mountExhibitionModule(app, { secret });
+mountExhibitionModule(app, { secret, sendEmail });
 app.get('/api/push/vapid-public-key', (req, res) => {
   res.json({ publicKey: vapidKeys.publicKey });
 });

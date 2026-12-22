@@ -349,21 +349,71 @@ export async function renderBrandedQrCanvas({
   ctx.fillStyle = stripeGrad;
   ctx.fillRect(23, 23 + topBarH, innerW, 8);
 
-  // Visitor Name & Type
+  // Visitor Name & Type (wrapped & clamped so excessively long names never overflow)
+  const drawClampedText = (text, cx, cy, maxWidth, fontSize, lineHeight, maxLines = 2) => {
+    const raw = String(text || '').trim();
+    if (!raw) return;
+    ctx.font = `bold ${Math.round(fontSize)}px sans-serif`;
+    const words = raw.split(/\s+/);
+    const lines = [];
+    let current = '';
+    for (const word of words) {
+      let piece = word;
+      // Break overly long unbroken tokens (e.g. AAAAA...)
+      if (ctx.measureText(piece).width > maxWidth) {
+        if (current) { lines.push(current); current = ''; }
+        let chunk = '';
+        for (const ch of Array.from(piece)) {
+          if (ctx.measureText(chunk + ch).width > maxWidth && chunk) {
+            lines.push(chunk);
+            chunk = ch;
+            if (lines.length >= maxLines) break;
+          } else {
+            chunk += ch;
+          }
+        }
+        piece = chunk;
+      }
+      if (lines.length >= maxLines) break;
+      const test = current ? `${current} ${piece}` : piece;
+      if (ctx.measureText(test).width > maxWidth && current) {
+        lines.push(current);
+        current = piece;
+        if (lines.length >= maxLines) break;
+      } else {
+        current = test;
+      }
+    }
+    if (current && lines.length < maxLines) lines.push(current);
+    const clipped = lines.slice(0, maxLines);
+    const origCollapsed = words.join(' ');
+    if (clipped.join(' ').length < origCollapsed.length && clipped.length > 0) {
+      let last = clipped[clipped.length - 1];
+      while (last.length > 1 && ctx.measureText(last + '…').width > maxWidth) {
+        last = last.slice(0, -1);
+      }
+      clipped[clipped.length - 1] = last + '…';
+    }
+    const startY = cy - ((clipped.length - 1) * lineHeight) / 2;
+    ctx.textBaseline = 'middle';
+    clipped.forEach((ln, idx) => ctx.fillText(ln, cx, startY + idx * lineHeight));
+    ctx.textBaseline = 'alphabetic';
+  };
+
   ctx.textAlign = 'center';
   if (headline && layout.name.visible !== false) {
     const nx = 23 + innerW * (layout.name.xPct / 100);
     const ny = 23 + innerH * (layout.name.yPct / 100);
+    const nfs = Math.round(layout.name.fontSize || 32);
     ctx.fillStyle = '#0f172a';
-    ctx.font = `bold ${Math.round(layout.name.fontSize || 32)}px sans-serif`;
-    ctx.fillText(headline, nx, ny);
+    drawClampedText(headline, nx, ny, innerW - 64, nfs, nfs * 1.15, 2);
   }
   if (subline && layout.type.visible !== false) {
     const txPos = 23 + innerW * (layout.type.xPct / 100);
     const tyPos = 23 + innerH * (layout.type.yPct / 100);
+    const sfs = Math.round(layout.type.fontSize || 20);
     ctx.fillStyle = theme.accent;
-    ctx.font = `bold ${Math.round(layout.type.fontSize || 20)}px sans-serif`;
-    ctx.fillText(subline, txPos, tyPos);
+    drawClampedText(subline, txPos, tyPos, innerW - 64, sfs, sfs * 1.2, 2);
   }
 
   // QR Code Box
@@ -460,6 +510,41 @@ export async function downloadBrandedQrPng(opts) {
 }
 
 /**
+ * Render and upload the branded ID card PNG to the backend so MSG91 WhatsApp
+ * Business API & Email acknowledgements attach the exact colored pass card.
+ */
+export async function uploadBrandedPassCardPng(passToken, opts) {
+  if (!passToken || !opts?.qrSrc) return null;
+  try {
+    const hdCanvas = await renderBrandedQrCanvas(opts);
+    if (!hdCanvas) return null;
+    // Downscale to 800x1120 so upload & Meta/MSG91 fetch stay fast and crisp (~200-400KB)
+    const out = document.createElement('canvas');
+    out.width = 800;
+    out.height = 1120;
+    const octx = out.getContext('2d');
+    octx.imageSmoothingEnabled = true;
+    octx.imageSmoothingQuality = 'high';
+    octx.drawImage(hdCanvas, 0, 0, 800, 1120);
+    const imageDataUrl = out.toDataURL('image/png');
+    const resp = await fetch(`/api/exhibition/public/pass/${encodeURIComponent(passToken)}/card-image`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ imageDataUrl })
+    });
+    if (!resp.ok) return null;
+    return await resp.json();
+  } catch {
+    return null;
+  }
+}
+
+function formatIsoToDMYLocal(iso) {
+  const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? `${m[3]}-${m[2]}-${m[1]}` : String(iso || '');
+}
+
+/**
  * Share the Colored Pass PNG image directly via WhatsApp (Web Share File on mobile,
  * or auto-copy PNG to clipboard + download + open WhatsApp chat on desktop browsers).
  */
@@ -479,8 +564,14 @@ export async function shareColoredPassOnWhatsApp({
   const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
   if (!blob) return { status: 'BLOB_FAILED' };
 
-  const catLabel = String(category || 'VISITOR').replace(/_/g, ' ');
-  const caption = `First Circle Expo 2027 • ${visitorName} (${catLabel})\nExpress Code: ${expressCode}${sharePin ? ` | Stall PIN: ${sharePin}` : ''}`;
+  const eventName = canvasOpts?.branding?.eventName || 'First Circle Udyami Vokkaliga Expo 2027';
+  const startD = formatIsoToDMYLocal(canvasOpts?.branding?.startDate);
+  const endD = formatIsoToDMYLocal(canvasOpts?.branding?.endDate);
+  const dateRange = startD && endD && startD !== endD ? `${startD} to ${endD}` : (startD || '08-01-2027 to 10-01-2027');
+  const signOff = canvasOpts?.branding?.organizerName || 'First Circle';
+  const caption = lang === 'kn'
+    ? `ಆತ್ಮೀಯ ${visitorName || 'ಅತಿಥಿಗಳೇ'},\n\n${dateRange} ರಂದು ನಡೆಯಲಿರುವ ${eventName} ಗಾಗಿ ನಿಮ್ಮ ID ಕಾರ್ಡ್ ಸಿದ್ಧವಾಗಿದೆ ಮತ್ತು ಈ ಸಂದೇಶದೊಂದಿಗೆ ಲಗತ್ತಿಸಲಾಗಿದೆ.\n\nದಯವಿಟ್ಟು ಪ್ರವೇಶಕ್ಕೆ ಈ ID ಕಾರ್ಡ್ ಬಳಸಿ.\n(Express Code: ${expressCode}${sharePin ? ` | Stall PIN: ${sharePin}` : ''})\n\nಧನ್ಯವಾದಗಳು,\n${signOff}`
+    : `Dear ${visitorName || 'Visitor'},\n\nYour ID card for ${eventName} scheduled on ${dateRange} has been generated and is attached with this message.\n\nPlease use this ID card for event entry and related purposes.\n(Express Code: ${expressCode}${sharePin ? ` | Stall PIN: ${sharePin}` : ''})\n\nThis message is shared for your reference.\n\nRegards,\n${signOff}`;
 
   const file = new File([blob], filename, { type: 'image/png' });
 
@@ -647,6 +738,12 @@ export function BrandedQrCard({
             fontWeight: 800,
             color: '#0f172a',
             lineHeight: 1.15,
+            overflowWrap: 'anywhere',
+            wordBreak: 'break-word',
+            display: '-webkit-box',
+            WebkitLineClamp: 2,
+            WebkitBoxOrient: 'vertical',
+            overflow: 'hidden',
             zIndex: 5
           }}>
             {headline}
@@ -689,7 +786,14 @@ export function BrandedQrCard({
                 fontSize: cqw(layout.type.fontSize || 20),
                 fontWeight: 600,
                 color: '#475569',
-                lineHeight: 1.25
+                lineHeight: 1.25,
+                maxWidth: '100%',
+                overflowWrap: 'anywhere',
+                wordBreak: 'break-word',
+                display: '-webkit-box',
+                WebkitLineClamp: 2,
+                WebkitBoxOrient: 'vertical',
+                overflow: 'hidden'
               }}>
                 {subline}
               </div>
