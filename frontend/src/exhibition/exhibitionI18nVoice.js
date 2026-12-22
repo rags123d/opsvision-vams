@@ -101,7 +101,7 @@ export const EXHIBITION_TEXT = {
     fullName: 'Full Name',
     fullNamePh: 'Full name (or tap 🎤)',
     mobileLabel: 'Mobile Number (10 digits)',
-    mobilePh: '9876543210',
+    mobilePh: 'XXXXXXXX',
     emailLabel: 'Email (Optional)',
     emailPh: 'name@company.com',
     categoryLabel: 'Category',
@@ -179,6 +179,11 @@ export const EXHIBITION_TEXT = {
     assistedTitle: '🙋 Assisted Counter / Instant Walk-In',
     assistedDesc: 'For visitors without smartphones or needing volunteer assistance. Generates Express Code & checks them in immediately with DPDP notice acknowledgment.',
     assistedBtn: 'Register & Instant Check-In',
+    assistedPreRegTitle: '🎟️ Pre-Register Delegate / Guest',
+    assistedPreRegDesc: 'Issue a true PRE_REGISTERED pass (status: REGISTERED, 0 entries). The guest will be checked in later by scanning their QR or Express Code at the gate.',
+    assistedPreRegBtn: '🎟️ Pre-Register & Generate Pass',
+    assistedModeWalkIn: '⚡ Instant Check-In',
+    assistedModePreReg: '🎟️ Pre-Register',
     assistedWhatsappBtn: '💬 1-Tap WhatsApp Pass to Visitor'
   },
   kn: {
@@ -213,7 +218,7 @@ export const EXHIBITION_TEXT = {
     fullName: 'ಪೂರ್ಣ ಹೆಸರು',
     fullNamePh: 'ನಿಮ್ಮ ಹೆಸರು (ಅಥವಾ 🎤 ಒತ್ತಿ)',
     mobileLabel: 'ಮೊಬೈಲ್ ಸಂಖ್ಯೆ (10 ಅಂಕೆಗಳು)',
-    mobilePh: '9876543210',
+    mobilePh: 'XXXXXXXX',
     emailLabel: 'ಇಮೇಲ್ (ಐಚ್ಛಿಕ)',
     emailPh: 'name@company.com',
     categoryLabel: 'ವರ್ಗ',
@@ -291,6 +296,11 @@ export const EXHIBITION_TEXT = {
     assistedTitle: '🙋 ಸಹಾಯ ಕೇಂದ್ರ / ತ್ವರಿತ ವಾಕ್-ಇನ್ ನೋಂದಣಿ',
     assistedDesc: 'ಸ್ಮಾರ್ಟ್‌ಫೋನ್ ಇಲ್ಲದ ಅಥವಾ ಸ್ವಯಂಸೇವಕರ ಸಹಾಯ ಬೇಕಾದ ಸಂದರ್ಶಕರಿಗೆ. ತಕ್ಷಣ ಎಕ್ಸ್‌ಪ್ರೆಸ್ ಕೋಡ್ ಮತ್ತು ಪ್ರವೇಶ ನೀಡುತ್ತದೆ.',
     assistedBtn: 'ನೋಂದಾಯಿಸಿ & ತಕ್ಷಣ ಚೆಕ್-ಇನ್ ಮಾಡಿ',
+    assistedPreRegTitle: '🎟️ ಪ್ರತಿನಿಧಿ / ಅತಿಥಿ ಮುಂಗಡ ನೋಂದಣಿ',
+    assistedPreRegDesc: 'PRE_REGISTERED ಪಾಸ್ ನೀಡಿ (ಸ್ಥಿತಿ: REGISTERED, 0 ಪ್ರವೇಶಗಳು). ಗೇಟ್‌ನಲ್ಲಿ QR ಅಥವಾ ಎಕ್ಸ್‌ಪ್ರೆಸ್ ಕೋಡ್ ಸ್ಕ್ಯಾನ್ ಮಾಡಿದಾಗ ಚೆಕ್-ಇನ್ ಆಗುತ್ತದೆ.',
+    assistedPreRegBtn: '🎟️ ಮುಂಗಡ ನೋಂದಾಯಿಸಿ & ಪಾಸ್ ನೀಡಿ',
+    assistedModeWalkIn: '⚡ ತಕ್ಷಣ ಚೆಕ್-ಇನ್',
+    assistedModePreReg: '🎟️ ಮುಂಗಡ ನೋಂದಣಿ',
     assistedWhatsappBtn: '💬 1-ಟ್ಯಾಪ್ WhatsApp ಪಾಸ್ ಕಳುಹಿಸಿ'
   }
 };
@@ -679,6 +689,51 @@ export function useVoiceFill({ lang = 'en', onFill }) {
   };
 }
 
+export function formatDateDMYClient(iso) {
+  const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? `${m[3]}-${m[2]}-${m[1]}` : String(iso || '');
+}
+
+export function validateIndianMobileClient(raw, { required = true } = {}) {
+  const original = String(raw || '').trim();
+  if (!original) {
+    return required ? { error: 'Please enter a valid 10-digit Indian mobile number.' } : { mobile: '', strippedPrefix: false };
+  }
+  const hasPlus91 = /^\s*\+\s*91/.test(original);
+  const digits = original.replace(/\D/g, '');
+  if (digits && /^0+$/.test(digits)) {
+    return { error: 'Invalid mobile number: zeros (like 0000000000) are not allowed.' };
+  }
+  let clean10 = digits;
+  let strippedPrefix = false;
+  if ((hasPlus91 && digits.length === 12 && digits.startsWith('91')) || (digits.length === 12 && digits.startsWith('91'))) {
+    clean10 = digits.slice(2);
+    strippedPrefix = true;
+  } else if (digits.length === 14 && digits.startsWith('0091')) {
+    clean10 = digits.slice(4);
+    strippedPrefix = true;
+  }
+  if (clean10.length !== 10) {
+    return { error: 'Mobile number must be exactly 10 digits.' };
+  }
+  if (!/^[6-9]\d{9}$/.test(clean10)) {
+    return { error: 'Invalid mobile number: must start with 6, 7, 8, or 9 (do not start with 0).' };
+  }
+  if (/^(\d)\1{9}$/.test(clean10)) {
+    return { error: 'Invalid mobile number: repeated dummy digits (like 0000000000) are not allowed.' };
+  }
+  return { mobile: clean10, strippedPrefix };
+}
+
+export function validateEmailClient(raw) {
+  const clean = String(raw || '').trim();
+  if (!clean) return { email: '' };
+  if (/\s/.test(clean) || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(clean)) {
+    return { error: 'Please enter a valid email address (e.g. name@company.com).' };
+  }
+  return { email: clean.toLowerCase() };
+}
+
 export function buildWhatsAppPassShareUrl({
   mobile = '',
   eventName = 'First Circle Udyami Vokkaliga Expo 2027',
@@ -690,27 +745,48 @@ export function buildWhatsAppPassShareUrl({
   expressCode = '',
   sharePin = '',
   passUrl = '',
+  signOff = 'First Circle',
   lang = 'en'
 }) {
-  const header = lang === 'kn'
-    ? `🎟️ *${eventName}*\nನಮಸ್ಕಾರ ${visitorName || 'ಅತಿಥಿಗಳೇ'}, ನಿಮ್ಮ ಕಾಗದರಹಿತ ಡಿಜಿಟಲ್ ಸ್ಮಾರ್ಟ್ ಪಾಸ್ ಸಿದ್ಧವಾಗಿದೆ!`
-    : `🎟️ *${eventName}*\nNamaskara ${visitorName || 'Guest'}, your Paperless Digital Smart Pass is ready!`;
+  const sD = formatDateDMYClient(startDate);
+  const eD = formatDateDMYClient(endDate);
+  const dateRange = sD && eD && sD !== eD ? `${sD} to ${eD}` : (sD || '08-01-2027 to 10-01-2027');
 
-  const lines = [
-    header,
-    '',
-    `👤 *Pass Holder:* ${visitorName || '-'} (${String(category).replace(/_/g, ' ')})`,
-    `⚡ *Express Entry Code:* *${expressCode}*`,
-    sharePin ? `🔐 *Stall Share PIN (DPDP):* ${sharePin}` : null,
-    `📅 *Dates:* ${startDate} to ${endDate}`,
-    `📍 *Venue:* ${venue}`,
-    '',
-    `📲 *Open QR Smart Pass:* ${passUrl}`,
-    '',
-    'Powered by Swagatham • Spandana Innovative Technologies'
-  ].filter(v => v !== null && v !== undefined && v !== false);
+  const lines = lang === 'kn'
+    ? [
+        `ಆತ್ಮೀಯ ${visitorName || 'ಅತಿಥಿಗಳೇ'},`,
+        '',
+        `*${dateRange}* ರಂದು ನಡೆಯಲಿರುವ *${eventName}* ಗಾಗಿ ನಿಮ್ಮ ID ಕಾರ್ಡ್ ಸಿದ್ಧವಾಗಿದೆ.`,
+        '',
+        'ದಯವಿಟ್ಟು ಈ ID ಕಾರ್ಡ್ ಅನ್ನು ಪ್ರವೇಶ ಮತ್ತು ಸಂಬಂಧಿತ ಉದ್ದೇಶಗಳಿಗಾಗಿ ಬಳಸಿ.',
+        `⚡ *Express Entry Code:* *${expressCode}*`,
+        sharePin ? `🔐 *Stall Share PIN (DPDP):* ${sharePin}` : null,
+        `📍 *ಸ್ಥಳ:* ${venue}`,
+        passUrl ? `📲 *Digital Smart Pass:* ${passUrl}` : null,
+        '',
+        'ಈ ಸಂದೇಶವನ್ನು ನಿಮ್ಮ ಉಲ್ಲೇಖಕ್ಕಾಗಿ ಹಂಚಿಕೊಳ್ಳಲಾಗಿದೆ.',
+        '',
+        'ಧನ್ಯವಾದಗಳು,',
+        signOff
+      ]
+    : [
+        `Dear ${visitorName || 'Visitor'},`,
+        '',
+        `Your ID card for *${eventName}* scheduled on *${dateRange}* has been generated and is attached with this message.`,
+        '',
+        'Please use this ID card for event entry and related purposes.',
+        `⚡ *Express Entry Code:* *${expressCode}*`,
+        sharePin ? `🔐 *Stall Share PIN (DPDP):* ${sharePin}` : null,
+        `📍 *Venue:* ${venue}`,
+        passUrl ? `📲 *Open Digital Smart Pass:* ${passUrl}` : null,
+        '',
+        'This message is shared for your reference.',
+        '',
+        'Regards,',
+        signOff
+      ];
 
-  const message = lines.join('\n');
+  const message = lines.filter(v => v !== null && v !== undefined && v !== false).join('\n');
   const digits = String(mobile || '').replace(/\D/g, '');
   const clean10 = digits.length >= 10 ? digits.slice(-10) : '';
   const target = clean10 ? `https://wa.me/91${clean10}` : 'https://wa.me/';
