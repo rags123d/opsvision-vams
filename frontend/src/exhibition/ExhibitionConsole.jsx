@@ -11,12 +11,14 @@ import {
   saveExSession
 } from './exhibitionApi.js';
 import { QrScannerBox } from './QrScanner.jsx';
-import { BrandedQrCard, DEFAULT_PASS_LAYOUT, downloadBrandedQrPng, getCategoryPassTheme, mergePassLayout, shareColoredPassOnWhatsApp } from './BrandedQrCard.jsx';
+import { BrandedQrCard, DEFAULT_PASS_LAYOUT, downloadBrandedQrPng, getCategoryPassTheme, mergePassLayout, shareColoredPassOnWhatsApp, uploadBrandedPassCardPng } from './BrandedQrCard.jsx';
 import {
   buildGroupWhatsAppShareUrl,
   CATEGORY_LABELS_I18N,
   tx,
-  useVoiceFill
+  useVoiceFill,
+  validateEmailClient,
+  validateIndianMobileClient
 } from './exhibitionI18nVoice.js';
 import { DistrictTalukFields } from './DistrictTalukFields.jsx';
 import { ClearBtn, QuickFillBar } from './VisitingCardOcrBar.jsx';
@@ -111,6 +113,10 @@ export function ExhibitionConsole({ onExitToCore }) {
   const [recentEntries, setRecentEntries] = useState([]);
   const [lookupQuery, setLookupQuery] = useState('');
   const [lookupResults, setLookupResults] = useState([]);
+  const [lookupLoading, setLookupLoading] = useState(false);
+  const [lookupSearched, setLookupSearched] = useState(false);
+  const [copiedGroupId, setCopiedGroupId] = useState(null);
+  const [resendMsg, setResendMsg] = useState('');
   const [offlineScans, setOfflineScans] = useState(() => getOfflineScans());
   const [walkInStandeeQr, setWalkInStandeeQr] = useState('');
   const [standeeModalMode, setStandeeModalMode] = useState(''); // '' | 'WALKIN' | 'HOARDING'
@@ -119,6 +125,7 @@ export function ExhibitionConsole({ onExitToCore }) {
 
   // Assisted Registration State
   const [deskLang, setDeskLang] = useState('en');
+  const [assistedMode, setAssistedMode] = useState('WALKIN'); // 'WALKIN' | 'PRE_REG'
   const [assistedForm, setAssistedForm] = useState(INITIAL_ASSISTED_FORM);
   const [assistedMsg, setAssistedMsg] = useState('');
   const [assistedResult, setAssistedResult] = useState(null);
@@ -130,8 +137,15 @@ export function ExhibitionConsole({ onExitToCore }) {
 
   const handleDeskVoiceFill = useCallback((patch) => {
     if (!patch || Object.keys(patch).length === 0) return;
-    setAssistedForm(prev => ({ ...prev, ...patch }));
-  }, []);
+    const safePatch = { ...patch };
+    if (safePatch.name) safePatch.name = String(safePatch.name).slice(0, 35);
+    const isAdminRole = user && (user.isCoreAdmin || user.role === 'SUPER_ADMIN' || user.role === 'FIRST_CIRCLE_ADMIN');
+    if (!isAdminRole && String(safePatch.category || '').toUpperCase() === 'DELEGATE') {
+      delete safePatch.category;
+    }
+    if (Object.keys(safePatch).length === 0) return;
+    setAssistedForm(prev => ({ ...prev, ...safePatch }));
+  }, [user]);
   const deskVoice = useVoiceFill({ lang: deskLang, onFill: handleDeskVoiceFill });
 
   // VIP & Group Pass State
@@ -183,7 +197,14 @@ export function ExhibitionConsole({ onExitToCore }) {
     swagatham_logo: '',
     spandana_logo: '',
     banner_image: '',
-    public_base_url: ''
+    public_base_url: '',
+    config: {
+      ackEnabled: true,
+      ackWhatsappEnabled: true,
+      ackEmailEnabled: true,
+      ackSignOff: '',
+      waTemplateName: 'exhibition_pass_ack'
+    }
   });
   const [masterMsg, setMasterMsg] = useState('');
   const [passLayout, setPassLayout] = useState(() => mergePassLayout(null));
@@ -267,7 +288,14 @@ export function ExhibitionConsole({ onExitToCore }) {
       swagatham_logo: activeEvent.swagatham_logo || '/logo.png',
       spandana_logo: activeEvent.spandana_logo === '/exhibition/spandana-logo.png' ? '/exhibition/spandana-logo-blue.png' : (activeEvent.spandana_logo || '/exhibition/spandana-logo-blue.png'),
       banner_image: activeEvent.banner_image || '/exhibition/first-circle-expo-2027-banner.jpg',
-      public_base_url: activeEvent.public_base_url || ''
+      public_base_url: activeEvent.public_base_url || '',
+      config: {
+        ackEnabled: activeEvent.config?.ackEnabled !== false,
+        ackWhatsappEnabled: activeEvent.config?.ackWhatsappEnabled !== false,
+        ackEmailEnabled: activeEvent.config?.ackEmailEnabled !== false,
+        ackSignOff: activeEvent.config?.ackSignOff || activeEvent.organizer_name || 'First Circle',
+        waTemplateName: activeEvent.config?.waTemplateName || 'exhibition_pass_ack'
+      }
     });
     setPassLayout(mergePassLayout(activeEvent.branding?.passLayout || null));
   }, [activeEvent?.id, events.length]);
@@ -279,6 +307,17 @@ export function ExhibitionConsole({ onExitToCore }) {
     if (tab === 'exhibitor') loadExhibitorData();
     if (tab === 'analytics') loadAnalytics();
     if (tab === 'dpdp') loadAdminGovernance();
+
+    // Auto-refresh live gate feed, VIP desk, and analytics charts so counts & pulse stay current
+    if (tab === 'gate' || tab === 'vip' || tab === 'analytics') {
+      const intervalMs = tab === 'gate' ? 10000 : 15000;
+      const timer = setInterval(() => {
+        if (tab === 'gate') loadGateFeed();
+        else if (tab === 'vip') loadVipGuests();
+        else if (tab === 'analytics') loadAnalytics();
+      }, intervalMs);
+      return () => clearInterval(timer);
+    }
   }, [tab, selectedEventId, events.length]);
 
   const loadGateFeed = async () => {
@@ -405,11 +444,23 @@ export function ExhibitionConsole({ onExitToCore }) {
 
   const runLookup = async (q) => {
     setLookupQuery(q);
-    if (!q.trim() || !activeEvent) { setLookupResults([]); return; }
+    if (!q.trim() || !activeEvent) {
+      setLookupResults([]);
+      setLookupSearched(false);
+      setLookupLoading(false);
+      return;
+    }
+    setLookupLoading(true);
     try {
       const rows = await exApi(`/gate/lookup?eventId=${activeEvent.id}&q=${encodeURIComponent(q.trim())}`);
-      setLookupResults(rows);
-    } catch {}
+      setLookupResults(Array.isArray(rows) ? rows : []);
+      setLookupSearched(true);
+    } catch {
+      setLookupResults([]);
+      setLookupSearched(true);
+    } finally {
+      setLookupLoading(false);
+    }
   };
 
   const generatePreRegQr = async (baseInput) => {
@@ -443,15 +494,46 @@ export function ExhibitionConsole({ onExitToCore }) {
     e.preventDefault();
     setAssistedMsg('');
     setAssistedResult(null);
+    const trimmedName = String(assistedForm.name || '').trim();
+    if (!trimmedName) {
+      setAssistedMsg('Error: Full name is required.');
+      return;
+    }
+    if (trimmedName.length > 35) {
+      setAssistedMsg('Error: Full name must be 35 characters or fewer.');
+      return;
+    }
+    if (!isAdmin && String(assistedForm.category || '').toUpperCase() === 'DELEGATE') {
+      setAssistedMsg('Error: Delegate passes can only be generated by an Admin or higher role.');
+      return;
+    }
+    const mobCheck = validateIndianMobileClient(assistedForm.mobile, { required: true });
+    if (mobCheck.error) {
+      setAssistedMsg('Error: ' + mobCheck.error);
+      return;
+    }
+    const emailCheck = validateEmailClient(assistedForm.email);
+    if (emailCheck.error) {
+      setAssistedMsg('Error: ' + emailCheck.error);
+      return;
+    }
     if (!assistedForm.consent_entry) {
       setAssistedMsg('Error: Confirm visitor acknowledged DPDP notice & consented to Entry Registration.');
       return;
     }
     try {
-      const submittedSnapshot = { ...assistedForm };
+      const isPreReg = isAdmin && assistedMode === 'PRE_REG';
+      const submittedSnapshot = {
+        ...assistedForm,
+        name: trimmedName,
+        mobile: mobCheck.mobile,
+        email: emailCheck.email,
+        registration_type: isPreReg ? 'PRE_REGISTERED' : (assistedForm.category === 'VIP' ? 'VIP_INVITE' : 'ASSISTED'),
+        auto_checkin: !isPreReg
+      };
       const res = await exApi('/gate/assisted-register', {
         method: 'POST',
-        body: JSON.stringify({ ...assistedForm, eventId: activeEvent?.id, counter_id: counterName })
+        body: JSON.stringify({ ...submittedSnapshot, eventId: activeEvent?.id, counter_id: isPreReg ? 'Admin Pre-Reg Desk' : counterName })
       });
       const passUrl = res.passUrl || `${window.location.origin}/?exhibitionPass=${res.passToken}`;
       setAssistedResult({
@@ -461,12 +543,34 @@ export function ExhibitionConsole({ onExitToCore }) {
         expressCode: res.expressCode,
         sharePin: res.sharePin,
         passToken: res.passToken,
+        entryStatus: res.entryStatus || (isPreReg ? 'REGISTERED' : 'CHECKED_IN'),
+        registrationType: res.registrationType || submittedSnapshot.registration_type,
         passUrl
       });
-      setAssistedMsg(`Checked in ${submittedSnapshot.name}! Express Code: ${res.expressCode} | Stall Share PIN: ${res.sharePin}`);
-      setAssistedForm({ name: '', mobile: '', email: '', company: '', designation: '', district: '', taluk: '', category: 'GENERAL', consent_entry: false, consent_exhibitor: false, consent_updates: false });
+      setAssistedMsg(
+        isPreReg
+          ? `Pre-registered ${submittedSnapshot.name} (${res.category || submittedSnapshot.category})! Status: REGISTERED (not checked in yet) | Express Code: ${res.expressCode} | Stall Share PIN: ${res.sharePin} • Acknowledgement queued`
+          : `Checked in ${submittedSnapshot.name}! Express Code: ${res.expressCode} | Stall Share PIN: ${res.sharePin} • Acknowledgement queued`
+      );
+      setAssistedForm(INITIAL_ASSISTED_FORM);
       loadGateFeed();
       if (tab === 'vip') loadVipGuests();
+      // Render and upload the branded ID card PNG in the background so MSG91 WhatsApp / Email attach the colored pass
+      exApi(`/public/pass/${encodeURIComponent(res.passToken)}`).then(passData => {
+        if (!passData?.qr) return;
+        const catTheme = getCategoryPassTheme(res.category || submittedSnapshot.category);
+        uploadBrandedPassCardPng(res.passToken, {
+          branding: passData?.event?.branding || activeEvent?.branding || { eventName: activeEvent?.name },
+          qrSrc: passData.qr,
+          category: res.category || submittedSnapshot.category,
+          badgeText: catTheme.label,
+          theme: catTheme,
+          headline: submittedSnapshot.name,
+          subline: `${catTheme.label}${submittedSnapshot.company ? ' • ' + submittedSnapshot.company : ''}`,
+          codeText: `${res.expressCode}  |  PIN: ${res.sharePin}`,
+          footerNote: ''
+        });
+      }).catch(() => {});
     } catch (err) {
       setAssistedMsg('Error: ' + err.message);
     }
@@ -775,7 +879,15 @@ export function ExhibitionConsole({ onExitToCore }) {
                 <div style={{ marginTop: '16px', paddingTop: '14px', borderTop: '1px solid var(--border-color)' }}>
                   <label className="form-label">Phone Battery Dead? Lookup by Last 4 Mobile Digits / Name / Code</label>
                   <input className="form-control" placeholder="Type 4 digits (e.g. 3210), name, or FC-..." value={lookupQuery} onChange={e => runLookup(e.target.value)} />
-                  {lookupResults.length > 0 && (
+                  {lookupLoading && (
+                    <div style={{ marginTop: '8px', fontSize: '12px', color: 'var(--text-muted)' }}>Searching visitors...</div>
+                  )}
+                  {!lookupLoading && lookupSearched && lookupResults.length === 0 && (
+                    <div className="alert-box" style={{ marginTop: '8px', fontSize: '12px', background: 'var(--bg-card-subtle)', border: '1px solid var(--border-color)', color: 'var(--text-muted)' }}>
+                      No records found matching <strong>"{lookupQuery}"</strong>.
+                    </div>
+                  )}
+                  {!lookupLoading && lookupResults.length > 0 && (
                     <div style={{ marginTop: '8px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
                       {lookupResults.map(r => (
                         <div key={r.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 10px', borderRadius: '8px', background: 'var(--bg-card-subtle)', fontSize: '12px' }}>
@@ -795,8 +907,8 @@ export function ExhibitionConsole({ onExitToCore }) {
               {/* Assisted Counter Card */}
               <div className="card" style={{ padding: '18px', borderRadius: '16px', background: 'var(--bg-card)', border: '1px solid var(--border-color)', minWidth: 0 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '10px' }}>
-                  <h3 title={tx(deskLang, 'assistedDesc')} style={{ margin: 0, fontSize: '16px', cursor: 'help' }}>
-                    {tx(deskLang, 'assistedTitle')}
+                  <h3 title={tx(deskLang, isAdmin && assistedMode === 'PRE_REG' ? 'assistedPreRegDesc' : 'assistedDesc')} style={{ margin: 0, fontSize: '16px', cursor: 'help' }}>
+                    {tx(deskLang, isAdmin && assistedMode === 'PRE_REG' ? 'assistedPreRegTitle' : 'assistedTitle')}
                   </h3>
                   <div style={{ display: 'inline-flex', background: 'var(--bg-card-subtle)', border: '1px solid var(--border-color)', borderRadius: '999px', padding: '2px', gap: '2px' }}>
                     {[{ id: 'en', label: 'EN' }, { id: 'kn', label: 'ಕನ್ನಡ' }].map(o => (
@@ -815,6 +927,40 @@ export function ExhibitionConsole({ onExitToCore }) {
                     ))}
                   </div>
                 </div>
+
+                {isAdmin && (
+                  <div style={{ display: 'flex', gap: '6px', marginBottom: '10px', background: 'var(--bg-card-subtle)', padding: '4px', borderRadius: '10px', border: '1px solid var(--border-color)' }}>
+                    {[
+                      { id: 'WALKIN', label: tx(deskLang, 'assistedModeWalkIn'), color: '#059669' },
+                      { id: 'PRE_REG', label: tx(deskLang, 'assistedModePreReg'), color: '#4338ca' }
+                    ].map(m => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => { setAssistedMode(m.id); setAssistedMsg(''); }}
+                        style={{
+                          flex: 1,
+                          border: 'none',
+                          borderRadius: '8px',
+                          padding: '7px 10px',
+                          cursor: 'pointer',
+                          fontSize: '12.5px',
+                          fontWeight: 700,
+                          background: assistedMode === m.id ? m.color : 'transparent',
+                          color: assistedMode === m.id ? '#ffffff' : 'var(--text-muted)'
+                        }}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {isAdmin && assistedMode === 'PRE_REG' && (
+                  <div style={{ marginBottom: '10px', padding: '8px 10px', borderRadius: '8px', background: '#eef2ff', border: '1px solid #c7d2fe', fontSize: '11.5px', color: '#3730a3' }}>
+                    {tx(deskLang, 'assistedPreRegDesc')}
+                  </div>
+                )}
 
                 {/* Unified Voice-Fill & Visiting Card OCR Bar */}
                 <div style={{ marginBottom: '12px' }}>
@@ -882,9 +1028,16 @@ export function ExhibitionConsole({ onExitToCore }) {
                 <form onSubmit={submitAssisted} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                   <div className="form-grid">
                     <div className="form-group">
-                      <label className="form-label">{tx(deskLang, 'fullName')} *</label>
+                      <label className="form-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+                        <span>{tx(deskLang, 'fullName')} *</span>
+                        {assistedForm.name.length >= 25 && (
+                          <span style={{ fontSize: '11px', fontWeight: 600, color: assistedForm.name.length >= 35 ? '#b91c1c' : '#64748b' }}>
+                            {assistedForm.name.length}/35
+                          </span>
+                        )}
+                      </label>
                       <div style={{ display: 'flex', gap: '4px' }}>
-                        <input required className="form-control" placeholder={tx(deskLang, 'fullNamePh')} value={assistedForm.name} onChange={e => setAssistedForm(p => ({ ...p, name: e.target.value }))} />
+                        <input required maxLength={35} className="form-control" placeholder={tx(deskLang, 'fullNamePh')} value={assistedForm.name} onChange={e => setAssistedForm(p => ({ ...p, name: e.target.value.slice(0, 35) }))} />
                         <ClearBtn visible={Boolean(assistedForm.name)} onClick={() => setAssistedForm(p => ({ ...p, name: '' }))} />
                         {deskVoice.isSupported && (
                           <button type="button" className="btn-secondary" style={{ padding: '0 9px', flexShrink: 0 }} title="Speak Name" onClick={() => deskVoice.listeningField === 'name' ? deskVoice.stopListening() : deskVoice.startListening('name')}>
@@ -906,6 +1059,13 @@ export function ExhibitionConsole({ onExitToCore }) {
                       </div>
                     </div>
                     <div className="form-group">
+                      <label className="form-label">{tx(deskLang, 'emailLabel')}</label>
+                      <div style={{ display: 'flex', gap: '4px' }}>
+                        <input type="email" className="form-control" placeholder={tx(deskLang, 'emailPh')} value={assistedForm.email} onChange={e => setAssistedForm(p => ({ ...p, email: e.target.value }))} />
+                        <ClearBtn visible={Boolean(assistedForm.email)} onClick={() => setAssistedForm(p => ({ ...p, email: '' }))} />
+                      </div>
+                    </div>
+                    <div className="form-group">
                       <label className="form-label">{tx(deskLang, 'companyLabel')}</label>
                       <div style={{ display: 'flex', gap: '4px' }}>
                         <input className="form-control" placeholder={tx(deskLang, 'companyPh')} value={assistedForm.company} onChange={e => setAssistedForm(p => ({ ...p, company: e.target.value }))} />
@@ -920,9 +1080,11 @@ export function ExhibitionConsole({ onExitToCore }) {
                     <div className="form-group">
                       <label className="form-label">{tx(deskLang, 'categoryLabel')}</label>
                       <select className="form-control" value={assistedForm.category} onChange={e => setAssistedForm(p => ({ ...p, category: e.target.value }))}>
-                        {(activeEvent?.categories || ['GENERAL', 'FARMER', 'TRADE_BUYER', 'VIP', 'DELEGATE']).map(c => (
-                          <option key={c} value={c}>{CATEGORY_LABELS_I18N[c]?.[deskLang] || c.replace(/_/g, ' ')}</option>
-                        ))}
+                        {(activeEvent?.categories || ['GENERAL', 'FARMER', 'TRADE_BUYER', 'VIP', 'DELEGATE'])
+                          .filter(c => isAdmin || String(c).toUpperCase() !== 'DELEGATE')
+                          .map(c => (
+                            <option key={c} value={c}>{CATEGORY_LABELS_I18N[c]?.[deskLang] || c.replace(/_/g, ' ')}</option>
+                          ))}
                       </select>
                     </div>
                     <div className="form-group">
@@ -949,7 +1111,13 @@ export function ExhibitionConsole({ onExitToCore }) {
                     <span>{deskLang === 'kn' ? '[ಐಚ್ಛಿಕ] ಪ್ರದರ್ಶಕರ ಸ್ಟಾಲ್ ಸಂಪರ್ಕ ಹಂಚಿಕೆಗೆ ಸಮ್ಮತಿ' : '[Optional] Visitor opted in to exhibitor networking'}</span>
                   </label>
                   <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                    <button type="submit" className="btn-primary" style={{ flex: '1 1 200px' }}>{tx(deskLang, 'assistedBtn')}</button>
+                    <button
+                      type="submit"
+                      className="btn-primary"
+                      style={{ flex: '1 1 200px', background: isAdmin && assistedMode === 'PRE_REG' ? '#4338ca' : undefined }}
+                    >
+                      {tx(deskLang, isAdmin && assistedMode === 'PRE_REG' ? 'assistedPreRegBtn' : 'assistedBtn')}
+                    </button>
                     <button type="button" className="btn-secondary" style={{ color: '#b91c1c', borderColor: '#fecaca', background: '#fef2f2' }} onClick={clearAssistedForm}>
                       {tx(deskLang, 'clearFormBtn')}
                     </button>
@@ -1024,19 +1192,28 @@ export function ExhibitionConsole({ onExitToCore }) {
                 >
                   🚌 Issue Group / Delegation QR <span style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: 500 }}>(30–40)</span>
                 </h3>
-                {groupMsg && <div className="alert-box alert-success" style={{ marginBottom: '10px', fontSize: '12px' }}>{groupMsg}</div>}
+                {groupMsg && <div className={`alert-box ${groupMsg.startsWith('Error') ? 'alert-error' : 'alert-success'}`} style={{ marginBottom: '10px', fontSize: '12px' }}>{groupMsg}</div>}
                 <form
                   onSubmit={async (e) => {
                     e.preventDefault();
                     setGroupMsg('');
-                    const res = await exApi('/admin/group-passes', {
-                      method: 'POST',
-                      body: JSON.stringify({ ...newGroupForm, event_id: activeEvent?.id })
-                    });
-                    setGroupMsg(`Created Group QR ${res.groupCode} (${res.maxSlots} slots). Share link copied!`);
-                    navigator.clipboard?.writeText(res.groupUrl);
-                    setNewGroupForm({ group_name: '', coordinator_name: '', coordinator_mobile: '', category: 'MINISTER_VIP_DELEGATION', max_slots: 40, notes: '' });
-                    loadVipGuests();
+                    const mobCheck = validateIndianMobileClient(newGroupForm.coordinator_mobile, { required: false });
+                    if (mobCheck.error) {
+                      setGroupMsg('Error: ' + mobCheck.error);
+                      return;
+                    }
+                    try {
+                      const res = await exApi('/admin/group-passes', {
+                        method: 'POST',
+                        body: JSON.stringify({ ...newGroupForm, coordinator_mobile: mobCheck.mobile, event_id: activeEvent?.id })
+                      });
+                      setGroupMsg(`Created Group QR ${res.groupCode} (${res.maxSlots} slots). Share link copied!`);
+                      navigator.clipboard?.writeText(res.groupUrl);
+                      setNewGroupForm({ group_name: '', coordinator_name: '', coordinator_mobile: '', category: 'MINISTER_VIP_DELEGATION', max_slots: 40, notes: '' });
+                      loadVipGuests();
+                    } catch (err) {
+                      setGroupMsg('Error: ' + err.message);
+                    }
                   }}
                   style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}
                 >
@@ -1088,8 +1265,26 @@ export function ExhibitionConsole({ onExitToCore }) {
                           >
                             💬 WhatsApp
                           </a>
-                          <button type="button" className="btn-secondary" style={{ padding: '4px 8px', fontSize: '11px' }} onClick={() => navigator.clipboard?.writeText(gp.groupUrl)}>
-                            🔗 PA Link
+                          <a
+                            href={gp.groupUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="btn-secondary"
+                            style={{ padding: '4px 8px', fontSize: '11px', textDecoration: 'none' }}
+                          >
+                            ↗ Open PA Pass
+                          </a>
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            style={{ padding: '4px 8px', fontSize: '11px' }}
+                            onClick={() => {
+                              navigator.clipboard?.writeText(gp.groupUrl);
+                              setCopiedGroupId(gp.id);
+                              setTimeout(() => setCopiedGroupId(prev => prev === gp.id ? null : prev), 2000);
+                            }}
+                          >
+                            {copiedGroupId === gp.id ? '✅ Copied' : '🔗 Copy'}
                           </button>
                           <button type="button" className="btn-primary" style={{ padding: '4px 10px', fontSize: '11px' }} onClick={() => handleGateScan(gp.group_code)}>
                             +1 Admit
@@ -1300,8 +1495,11 @@ export function ExhibitionConsole({ onExitToCore }) {
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 170px), 1fr))', gap: '12px' }}>
               {[
                 { label: 'Total Registrations', val: analytics.summary.totalRegistrations, color: '#3b82f6' },
+                { label: 'Active (Non-Erased)', val: analytics.summary.activeRegistrations ?? analytics.summary.totalRegistrations, color: '#2563eb' },
+                { label: 'Currently Inside', val: analytics.summary.currentlyInside, color: '#0ea5e9' },
                 { label: 'Verified Footfall (Ind + Grp)', val: analytics.summary.totalVerifiedFootfall ?? analytics.summary.totalScans, color: '#059669' },
                 { label: 'Unique Individual Entries', val: analytics.summary.uniqueEntries, color: '#10b981' },
+                { label: 'VIP & Speakers Roster', val: analytics.summary.vipAndSpeakerTotal ?? analytics.summary.vipTotal, color: '#d97706' },
                 { label: 'Group QR Check-Ins', val: `${analytics.summary.totalGroupCheckins || 0} / ${analytics.summary.totalAllocatedSlots || 0}`, color: '#f59e0b' },
                 { label: 'Reg → Entry Conversion', val: `${analytics.summary.conversionRate}%`, color: '#8b5cf6' },
                 { label: 'Peak Hour (IST)', val: analytics.peakHour ? `${analytics.peakHour.hour_slot.slice(11)} (${analytics.peakHour.count})` : '-', color: '#ec4899' },
@@ -1313,6 +1511,16 @@ export function ExhibitionConsole({ onExitToCore }) {
                   <div style={{ fontSize: '20px', fontWeight: 900, marginTop: '4px' }}>{k.val}</div>
                 </div>
               ))}
+            </div>
+
+            {/* Registration Channel Reconciliation Strip */}
+            <div style={{ background: 'var(--bg-card)', padding: '12px 16px', borderRadius: '12px', border: '1px solid var(--border-color)', display: 'flex', flexWrap: 'wrap', gap: '16px', alignItems: 'center', fontSize: '12.5px' }}>
+              <strong>Registration Breakdown:</strong>
+              <span>Pre-Reg: <strong>{analytics.summary.preRegistrations || 0}</strong></span>
+              <span>Walk-In: <strong>{analytics.summary.walkinRegistrations || 0}</strong></span>
+              <span>Assisted: <strong>{analytics.summary.assistedRegistrations || 0}</strong></span>
+              <span>VIP Invite: <strong>{analytics.summary.vipInviteRegistrations || 0}</strong></span>
+              <span>Total: <strong>{(analytics.summary.preRegistrations || 0) + (analytics.summary.walkinRegistrations || 0) + (analytics.summary.assistedRegistrations || 0) + (analytics.summary.vipInviteRegistrations || 0)}</strong> (Ind. Scans: <strong>{analytics.summary.totalScans || 0}</strong>)</span>
             </div>
 
             {/* Minute-by-Minute Live Pulse & Hourly Peak Chart */}
@@ -1411,7 +1619,7 @@ export function ExhibitionConsole({ onExitToCore }) {
                 }}
                 style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 140px), 1fr))', gap: '8px', marginBottom: '12px' }}
               >
-                <input type="date" className="form-control" value={reconForm.window_date} onChange={e => setReconForm(p => ({ ...p, window_date: e.target.value }))} />
+                <input type="date" className="form-control" style={{ colorScheme: 'light' }} value={reconForm.window_date} onChange={e => setReconForm(p => ({ ...p, window_date: e.target.value }))} />
                 <input required className="form-control" placeholder="Window (e.g. 10:00-11:00)" value={reconForm.window_label} onChange={e => setReconForm(p => ({ ...p, window_label: e.target.value }))} />
                 <input type="number" min={0} className="form-control" placeholder="DFMD Count" value={reconForm.dfmd_count} onChange={e => setReconForm(p => ({ ...p, dfmd_count: e.target.value }))} />
                 <input type="number" min={0} className="form-control" placeholder="CCTV/AI Count" value={reconForm.cctv_ai_count} onChange={e => setReconForm(p => ({ ...p, cctv_ai_count: e.target.value }))} />
@@ -1486,22 +1694,23 @@ export function ExhibitionConsole({ onExitToCore }) {
             </div>
 
             <div style={{ background: 'var(--bg-card)', padding: '18px', borderRadius: '16px', border: '1px solid var(--border-color)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
                 <h3 style={{ margin: 0, fontSize: '15px' }}>Registered Visitors (DPDP Masked View)</h3>
                 <button type="button" className="btn-secondary" onClick={() => downloadAuthenticatedFile(`/admin/events/${activeEvent.id}/export?format=csv`, `${activeEvent.slug}-report.csv`)}>
                   ⬇️ Export Event CSV
                 </button>
               </div>
+              {resendMsg && <div className={`alert-box ${resendMsg.startsWith('Error') ? 'alert-error' : 'alert-success'}`} style={{ marginBottom: '10px', fontSize: '12px' }}>{resendMsg}</div>}
               <div style={{ overflowX: 'auto' }}>
                 <table className="data-table">
                   <thead>
-                    <tr><th>Code</th><th>Name</th><th>Mobile (Masked)</th><th>Company / Title</th><th>District / Taluk</th><th>Type</th><th>Status</th><th>Entries</th></tr>
+                    <tr><th>Code</th><th>Name</th><th>Mobile (Masked)</th><th>Company / Title</th><th>District / Taluk</th><th>Type</th><th>Status</th><th>Ack (WA / Mail)</th><th>Entries</th></tr>
                   </thead>
                   <tbody>
                     {visitorsList.map(v => (
                       <tr key={v.id}>
                         <td><code>{v.express_code}</code></td>
-                        <td><strong>{v.name}</strong></td>
+                        <td style={{ overflowWrap: 'anywhere', maxWidth: '180px' }}><strong>{v.name}</strong></td>
                         <td>{v.mobile_masked}</td>
                         <td>
                           {v.company || '-'}
@@ -1510,6 +1719,40 @@ export function ExhibitionConsole({ onExitToCore }) {
                         <td>{[v.taluk, v.district].filter(Boolean).join(', ') || '-'}</td>
                         <td>{v.registration_type} ({v.category})</td>
                         <td><span className={`badge ${v.dpdp_erased ? 'badge-rejected' : 'badge-approved'}`}>{v.dpdp_erased ? 'DPDP ERASED' : v.entry_status}</span></td>
+                        <td style={{ whiteSpace: 'nowrap', fontSize: '11px' }}>
+                          {v.dpdp_erased ? (
+                            <span style={{ color: 'var(--text-muted)' }}>-</span>
+                          ) : (
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
+                              <span className={`badge ${v.ack_wa_status === 'FAILED' ? 'badge-rejected' : (v.ack_wa_status === 'SENT' || v.ack_wa_status === 'DELIVERED' || v.ack_wa_status === 'READ' ? 'badge-approved' : 'badge-pending')}`}>
+                                WA:{v.ack_wa_status || 'NONE'}
+                              </span>
+                              {v.ack_email_status && (
+                                <span className={`badge ${v.ack_email_status === 'FAILED' ? 'badge-rejected' : 'badge-approved'}`}>
+                                  M:{v.ack_email_status}
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                className="btn-secondary"
+                                title="Resend ID Card Acknowledgement via MSG91 WhatsApp / Email"
+                                style={{ padding: '2px 6px', fontSize: '10.5px' }}
+                                onClick={async () => {
+                                  setResendMsg('');
+                                  try {
+                                    const r = await exApi(`/admin/visitors/${v.id}/resend-ack`, { method: 'POST', body: JSON.stringify({}) });
+                                    setResendMsg(r.message);
+                                    loadAnalytics();
+                                  } catch (err) {
+                                    setResendMsg('Error: ' + err.message);
+                                  }
+                                }}
+                              >
+                                ↻ Resend
+                              </button>
+                            </div>
+                          )}
+                        </td>
                         <td>{v.entry_count}</td>
                       </tr>
                     ))}
@@ -1573,11 +1816,11 @@ export function ExhibitionConsole({ onExitToCore }) {
                 <div className="form-grid">
                   <div className="form-group">
                     <label className="form-label">Start Date</label>
-                    <input disabled={!isSuperAdmin} type="date" className="form-control" value={masterForm.start_date} onChange={e => setMasterForm(p => ({ ...p, start_date: e.target.value }))} />
+                    <input disabled={!isSuperAdmin} type="date" className="form-control" style={{ colorScheme: 'light' }} value={masterForm.start_date} onChange={e => setMasterForm(p => ({ ...p, start_date: e.target.value }))} />
                   </div>
                   <div className="form-group">
                     <label className="form-label">End Date</label>
-                    <input disabled={!isSuperAdmin} type="date" className="form-control" value={masterForm.end_date} onChange={e => setMasterForm(p => ({ ...p, end_date: e.target.value }))} />
+                    <input disabled={!isSuperAdmin} type="date" className="form-control" style={{ colorScheme: 'light' }} value={masterForm.end_date} onChange={e => setMasterForm(p => ({ ...p, end_date: e.target.value }))} />
                   </div>
                 </div>
                 <div className="form-group">
@@ -1619,6 +1862,35 @@ export function ExhibitionConsole({ onExitToCore }) {
                   <div className="form-group">
                     <label className="form-label">Spandana Logo Path</label>
                     <input disabled={!isSuperAdmin} className="form-control" value={masterForm.spandana_logo} onChange={e => setMasterForm(p => ({ ...p, spandana_logo: e.target.value }))} />
+                  </div>
+                </div>
+
+                {/* MSG91 WhatsApp / Email ID Card Acknowledgement Settings */}
+                <div style={{ background: 'var(--bg-card-subtle)', border: '1px solid var(--border-color)', borderRadius: '12px', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  <div style={{ fontSize: '13px', fontWeight: 700 }}>💬 Visitor Acknowledgement (MSG91 WhatsApp &amp; Email)</div>
+                  <div style={{ display: 'flex', gap: '14px', flexWrap: 'wrap', fontSize: '12px' }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <input disabled={!isSuperAdmin} type="checkbox" checked={masterForm.config?.ackEnabled !== false} onChange={e => setMasterForm(p => ({ ...p, config: { ...(p.config || {}), ackEnabled: e.target.checked } }))} />
+                      Auto-Send Ack
+                    </label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <input disabled={!isSuperAdmin} type="checkbox" checked={masterForm.config?.ackWhatsappEnabled !== false} onChange={e => setMasterForm(p => ({ ...p, config: { ...(p.config || {}), ackWhatsappEnabled: e.target.checked } }))} />
+                      MSG91 WhatsApp
+                    </label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <input disabled={!isSuperAdmin} type="checkbox" checked={masterForm.config?.ackEmailEnabled !== false} onChange={e => setMasterForm(p => ({ ...p, config: { ...(p.config || {}), ackEmailEnabled: e.target.checked } }))} />
+                      Email (with PNG)
+                    </label>
+                  </div>
+                  <div className="form-grid">
+                    <div className="form-group">
+                      <label className="form-label">Sign-off Name (Regards, ...)</label>
+                      <input disabled={!isSuperAdmin} className="form-control" placeholder="e.g. First Circle / Easy Events" value={masterForm.config?.ackSignOff || ''} onChange={e => setMasterForm(p => ({ ...p, config: { ...(p.config || {}), ackSignOff: e.target.value } }))} />
+                    </div>
+                    <div className="form-group">
+                      <label className="form-label">MSG91 WA Template Name</label>
+                      <input disabled={!isSuperAdmin} className="form-control" placeholder="exhibition_pass_ack" value={masterForm.config?.waTemplateName || ''} onChange={e => setMasterForm(p => ({ ...p, config: { ...(p.config || {}), waTemplateName: e.target.value } }))} />
+                    </div>
                   </div>
                 </div>
 

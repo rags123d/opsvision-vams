@@ -1,12 +1,14 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { exApi, formatIstShort, loadOfflinePass, saveOfflinePass } from './exhibitionApi.js';
-import { BrandedQrCard, CATEGORY_PASS_THEMES, downloadBrandedQrPng, getCategoryPassTheme, getSavedWatermarkConfig, mergePassLayout, shareColoredPassOnWhatsApp } from './BrandedQrCard.jsx';
+import { BrandedQrCard, CATEGORY_PASS_THEMES, downloadBrandedQrPng, getCategoryPassTheme, getSavedWatermarkConfig, mergePassLayout, shareColoredPassOnWhatsApp, uploadBrandedPassCardPng } from './BrandedQrCard.jsx';
 import {
   buildGroupWhatsAppShareUrl,
   CATEGORY_LABELS_I18N,
   EXPO_OFFICIAL_SCHEDULE,
   tx,
-  useVoiceFill
+  useVoiceFill,
+  validateEmailClient,
+  validateIndianMobileClient
 } from './exhibitionI18nVoice.js';
 import { DistrictTalukFields } from './DistrictTalukFields.jsx';
 import { ClearBtn, QuickFillBar } from './VisitingCardOcrBar.jsx';
@@ -80,8 +82,13 @@ function ExpoScheduleAccordion({ lang, event }) {
       </div>
       {open && (
         <div style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px dashed var(--border-color)', display: 'flex', flexDirection: 'column', gap: '10px', fontSize: '12px' }}>
-          <div style={{ color: 'var(--primary)', fontWeight: 700 }}>
-            📞 {lang === 'kn' ? 'ಸಹಾಯವಾಣಿ' : 'Expo Helpline'}: {EXPO_OFFICIAL_SCHEDULE.helpline}
+          <div style={{ color: 'var(--primary)', fontWeight: 700, display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}>
+            <span>📞 {lang === 'kn' ? 'ಸಹಾಯವಾಣಿ' : 'Expo Helpline'}:</span>
+            {['+916366359991', '+917996990500', '+917996990600'].map((num, idx) => (
+              <a key={num} href={`tel:${num}`} style={{ color: 'var(--primary)', textDecoration: 'underline', fontWeight: 700 }}>
+                {idx === 0 ? '+91 63663 59991' : (idx === 1 ? '79969 90500' : '79969 90600')}
+              </a>
+            ))}
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: '10px' }}>
             <div style={{ background: '#ffffff', padding: '10px', borderRadius: '10px', border: '1px solid var(--border-color)' }}>
@@ -141,7 +148,7 @@ function DpdpNoticeBox({ notice, lang = 'en' }) {
       {expanded && (
         <div style={{ marginTop: '8px', paddingTop: '8px', borderTop: '1px dashed var(--border-color)', color: 'var(--text-main)' }}>
           <p style={{ margin: '0 0 6px' }}>{notice.summary}</p>
-          <div><strong>DPO Contact:</strong> {notice.dpoName} ({notice.dpoEmail})</div>
+          <div><strong>DPO Contact:</strong> {notice.dpoName} ({notice.dpoEmail ? <a href={`mailto:${notice.dpoEmail}`} style={{ color: 'var(--primary)', textDecoration: 'underline' }}>{notice.dpoEmail}</a> : '-'})</div>
           <div><strong>Scheduled Purge Date:</strong> {notice.retentionExpiresAt || '30 days post-event'}</div>
           <div><strong>Your Rights:</strong> Access, Correction, Consent Withdrawal, Erasure &amp; Grievance Redressal available anytime inside your Digital Smart Pass.</div>
         </div>
@@ -159,6 +166,7 @@ export function ExhibitionRegisterView({ slug = 'first-circle-expo-2027', isWalk
   const [error, setError] = useState('');
   const [createdPassToken, setCreatedPassToken] = useState('');
   const [alreadyRegMsg, setAlreadyRegMsg] = useState('');
+  const [mobileHint, setMobileHint] = useState('');
   const [showOptionalWalkIn, setShowOptionalWalkIn] = useState(!isWalkIn);
   const [voiceFilledNotice, setVoiceFilledNotice] = useState('');
   const [termsModalOpen, setTermsModalOpen] = useState(false);
@@ -170,14 +178,21 @@ export function ExhibitionRegisterView({ slug = 'first-circle-expo-2027', isWalk
   const clearPublicForm = useCallback(() => {
     setForm(INITIAL_PUBLIC_FORM);
     setVoiceFilledNotice('');
+    setMobileHint('');
     setError('');
     setAlreadyRegMsg('');
   }, []);
 
   const handleVoicePatch = useCallback((patch) => {
     if (!patch || Object.keys(patch).length === 0) return;
-    setForm(prev => ({ ...prev, ...patch }));
-    if (patch.email || patch.company || patch.designation || patch.district || patch.taluk || patch.category) {
+    const safePatch = { ...patch };
+    if (safePatch.name) safePatch.name = String(safePatch.name).slice(0, 35);
+    if (safePatch.category && ['DELEGATE', 'VIP'].includes(String(safePatch.category).toUpperCase())) {
+      delete safePatch.category;
+    }
+    if (Object.keys(safePatch).length === 0) return;
+    setForm(prev => ({ ...prev, ...safePatch }));
+    if (safePatch.email || safePatch.company || safePatch.designation || safePatch.district || safePatch.taluk || safePatch.category) {
       setShowOptionalWalkIn(true);
     }
     setVoiceFilledNotice(tx(lang, 'voiceParsedOk'));
@@ -185,8 +200,14 @@ export function ExhibitionRegisterView({ slug = 'first-circle-expo-2027', isWalk
 
   const handleCardOcrPatch = useCallback((patch) => {
     if (!patch || Object.keys(patch).length === 0) return;
-    setForm(prev => ({ ...prev, ...patch }));
-    if (patch.email || patch.company || patch.designation || patch.district || patch.taluk) {
+    const safePatch = { ...patch };
+    if (safePatch.name) safePatch.name = String(safePatch.name).slice(0, 35);
+    if (safePatch.category && ['DELEGATE', 'VIP'].includes(String(safePatch.category).toUpperCase())) {
+      delete safePatch.category;
+    }
+    if (Object.keys(safePatch).length === 0) return;
+    setForm(prev => ({ ...prev, ...safePatch }));
+    if (safePatch.email || safePatch.company || safePatch.designation || safePatch.district || safePatch.taluk) {
       setShowOptionalWalkIn(true);
     }
   }, []);
@@ -205,6 +226,29 @@ export function ExhibitionRegisterView({ slug = 'first-circle-expo-2027', isWalk
     e.preventDefault();
     setError('');
     setAlreadyRegMsg('');
+    const trimmedName = String(form.name || '').trim();
+    if (!trimmedName) {
+      setError(lang === 'kn' ? 'ದಯವಿಟ್ಟು ಪೂರ್ಣ ಹೆಸರನ್ನು ನಮೂದಿಸಿ.' : 'Full name is required.');
+      return;
+    }
+    if (trimmedName.length > 35) {
+      setError(lang === 'kn' ? 'ಪೂರ್ಣ ಹೆಸರು 35 ಅಕ್ಷರಗಳಿಗಿಂತ ಹೆಚ್ಚಿರಬಾರದು.' : 'Full name must be 35 characters or fewer.');
+      return;
+    }
+    if (['DELEGATE', 'VIP'].includes(String(form.category || '').toUpperCase())) {
+      setError('Delegate passes can only be generated by an Admin or higher role after logging in.');
+      return;
+    }
+    const mobCheck = validateIndianMobileClient(form.mobile, { required: true });
+    if (mobCheck.error) {
+      setError(mobCheck.error);
+      return;
+    }
+    const emailCheck = validateEmailClient(form.email);
+    if (emailCheck.error) {
+      setError(emailCheck.error);
+      return;
+    }
     if (!form.consent_entry) {
       setError(tx(lang, 'consentError'));
       return;
@@ -215,6 +259,9 @@ export function ExhibitionRegisterView({ slug = 'first-circle-expo-2027', isWalk
         method: 'POST',
         body: JSON.stringify({
           ...form,
+          name: trimmedName,
+          mobile: mobCheck.mobile,
+          email: emailCheck.email,
           eventSlug: slug,
           registration_type: isWalkIn ? 'WALK_IN' : 'PRE_REGISTERED',
           counter_id: isWalkIn ? counterName : null,
@@ -356,17 +403,23 @@ export function ExhibitionRegisterView({ slug = 'first-circle-expo-2027', isWalk
               {/* Prominent Name & Phone Fields (Larger Times New Roman) */}
               <div className="form-grid">
                 <div className="form-group">
-                  <label className="form-label" style={{ fontSize: '15.5px', fontWeight: 700, color: '#0f172a', fontFamily: TIMES_FONT }}>
-                    {tx(lang, 'fullName')} <span className="req">*</span>
+                  <label className="form-label" style={{ fontSize: '15.5px', fontWeight: 700, color: '#0f172a', fontFamily: TIMES_FONT, display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+                    <span>{tx(lang, 'fullName')} <span className="req">*</span></span>
+                    {form.name.length >= 25 && (
+                      <span style={{ fontSize: '11px', fontWeight: 600, color: form.name.length >= 35 ? '#b91c1c' : '#64748b', fontFamily: 'system-ui, sans-serif' }}>
+                        {form.name.length}/35
+                      </span>
+                    )}
                   </label>
                   <div style={{ display: 'flex', gap: '6px' }}>
                     <input
                       required
+                      maxLength={35}
                       className="form-control"
                       style={{ fontSize: '18px', fontWeight: 700, padding: '11px 14px', minHeight: '48px', fontFamily: TIMES_FONT, background: 'rgba(255,255,255,0.72)' }}
                       placeholder={tx(lang, 'fullNamePh')}
                       value={form.name}
-                      onChange={e => setForm(p => ({ ...p, name: e.target.value }))}
+                      onChange={e => setForm(p => ({ ...p, name: e.target.value.slice(0, 35) }))}
                     />
                     <ClearBtn visible={Boolean(form.name)} onClick={() => setForm(p => ({ ...p, name: '' }))} />
                     {voice.isSupported && (
@@ -390,22 +443,58 @@ export function ExhibitionRegisterView({ slug = 'first-circle-expo-2027', isWalk
                       style={{ fontSize: '18px', fontWeight: 700, padding: '11px 14px', minHeight: '48px', letterSpacing: '0.6px', fontFamily: TIMES_FONT, background: 'rgba(255,255,255,0.72)' }}
                       placeholder={tx(lang, 'mobilePh')}
                       value={form.mobile}
-                      onChange={e => setForm(p => ({ ...p, mobile: e.target.value.replace(/\D/g, '').slice(0, 10) }))}
+                      onPaste={e => {
+                        const pasted = e.clipboardData?.getData('text') || '';
+                        if (/^\s*(\+\s*91|0091|91[\s\-]?[6-9])/.test(pasted)) {
+                          const res = validateIndianMobileClient(pasted, { required: false });
+                          if (res.mobile && res.strippedPrefix) {
+                            e.preventDefault();
+                            setForm(p => ({ ...p, mobile: res.mobile }));
+                            setMobileHint('Removed +91 prefix — 10-digit Indian mobile kept.');
+                          }
+                        }
+                      }}
+                      onChange={e => {
+                        const raw = e.target.value;
+                        if (/^\s*\+\s*91/.test(raw) || raw.replace(/\D/g, '').length === 12 && raw.replace(/\D/g, '').startsWith('91')) {
+                          const digits = raw.replace(/\D/g, '');
+                          const stripped = digits.startsWith('91') ? digits.slice(2, 12) : digits.slice(0, 10);
+                          setForm(p => ({ ...p, mobile: stripped }));
+                          setMobileHint('Do not include +91 — enter your 10-digit mobile number.');
+                          return;
+                        }
+                        const digits = raw.replace(/\D/g, '').slice(0, 10);
+                        if (digits && /^0+$/.test(digits)) {
+                          setMobileHint('Invalid mobile number: zeros (like 0000000000) are not allowed.');
+                        } else if (digits.length >= 1 && !/^[6-9]/.test(digits)) {
+                          setMobileHint('Indian mobile numbers must start with 6, 7, 8, or 9.');
+                        } else if (/^(\d)\1{5,}$/.test(digits)) {
+                          setMobileHint('Dummy repeated digits are not allowed.');
+                        } else {
+                          setMobileHint('');
+                        }
+                        setForm(p => ({ ...p, mobile: digits }));
+                      }}
                     />
-                    <ClearBtn visible={Boolean(form.mobile)} onClick={() => setForm(p => ({ ...p, mobile: '' }))} />
+                    <ClearBtn visible={Boolean(form.mobile)} onClick={() => { setForm(p => ({ ...p, mobile: '' })); setMobileHint(''); }} />
                     {voice.isSupported && (
                       <button type="button" className="btn-secondary" title="Voice input Mobile" style={{ padding: '0 12px', flexShrink: 0 }} onClick={() => voice.listeningField === 'mobile' ? voice.stopListening() : voice.startListening('mobile')}>
                         {voice.listeningField === 'mobile' ? '🔴' : '🎤'}
                       </button>
                     )}
                   </div>
+                  {mobileHint && (
+                    <div style={{ fontSize: '11px', color: '#b45309', fontWeight: 700, marginTop: '3px', fontFamily: 'system-ui, sans-serif' }}>
+                      ⚠️ {mobileHint}
+                    </div>
+                  )}
                 </div>
                 <div className="form-group full-width">
                   <QuickFillBar
                     lang={lang}
                     voice={voice}
                     voiceNotice={voiceFilledNotice}
-                    onSelectAltName={alt => setForm(p => ({ ...p, name: alt }))}
+                    onSelectAltName={alt => setForm(p => ({ ...p, name: String(alt || '').slice(0, 35) }))}
                     onCardFill={handleCardOcrPatch}
                     onClear={clearPublicForm}
                     fontFamily={TIMES_FONT}
@@ -430,7 +519,7 @@ export function ExhibitionRegisterView({ slug = 'first-circle-expo-2027', isWalk
                     <div className="form-group">
                       <label className="form-label" style={{ fontSize: '13.5px', fontFamily: TIMES_FONT }}>{tx(lang, 'categoryLabel')}</label>
                       <select className="form-control" style={{ fontSize: '14.5px', fontFamily: TIMES_FONT, background: 'rgba(255,255,255,0.72)' }} value={form.category} onChange={e => setForm(p => ({ ...p, category: e.target.value }))}>
-                        {(event?.categories || ['GENERAL', 'FARMER', 'TRADE_BUYER', 'DELEGATE', 'SPEAKER', 'MEDIA']).filter(c => c !== 'VIP').map(c => (
+                        {(event?.categories || ['GENERAL', 'FARMER', 'TRADE_BUYER', 'SPEAKER', 'MEDIA']).filter(c => c !== 'VIP' && c !== 'DELEGATE').map(c => (
                           <option key={c} value={c}>{CATEGORY_LABELS_I18N[c]?.[lang] || c.replace('_', ' ')}</option>
                         ))}
                       </select>
@@ -632,6 +721,31 @@ export function DigitalSmartPassView({ passToken, justCheckedIn = false, initial
 
   useEffect(() => { loadPass(); }, [passToken]);
 
+  // Upload rendered branded ID card PNG once per pass so MSG91 WhatsApp / Email attach the exact colored card
+  useEffect(() => {
+    if (!data?.qr || !data?.visitor || data.visitor.dpdpErased || offlineMode) return;
+    const uploadFlag = `swagatham_card_uploaded_${data.visitor.passToken}`;
+    try {
+      if (sessionStorage.getItem(uploadFlag) === '1') return;
+    } catch {}
+    const catTheme = getCategoryPassTheme(data.visitor.category);
+    uploadBrandedPassCardPng(data.visitor.passToken, {
+      branding: data.event.branding || { eventName: data.event.name, venue: data.event.venue, startDate: data.event.startDate, endDate: data.event.endDate },
+      qrSrc: data.qr,
+      category: data.visitor.category,
+      badgeText: catTheme.label,
+      theme: catTheme,
+      headline: data.visitor.name,
+      subline: `${catTheme.label}${data.visitor.company ? ' • ' + data.visitor.company : ''}`,
+      codeText: `${data.visitor.expressCode}  |  PIN: ${data.visitor.sharePin}`,
+      footerNote: ''
+    }).then((res) => {
+      if (res?.ok) {
+        try { sessionStorage.setItem(uploadFlag, '1'); } catch {}
+      }
+    });
+  }, [data?.visitor?.passToken, data?.visitor?.dpdpErased, offlineMode]);
+
   const runDpdpAction = async (payload) => {
     setMsg('');
     setErr('');
@@ -755,7 +869,7 @@ export function DigitalSmartPassView({ passToken, justCheckedIn = false, initial
               <div style={{ fontSize: '11.5px', fontWeight: 700, letterSpacing: '0.8px', textTransform: 'uppercase' }}>
                 {v.isVip ? tx(lang, 'vipEntryActive') : tx(lang, 'entryVerified')}
               </div>
-              <div style={{ fontSize: 'clamp(16px, 4.5vw, 18px)', fontWeight: 800 }}>{tx(lang, 'welcomePassTitle', { name: v.name })}</div>
+              <div style={{ fontSize: 'clamp(16px, 4.5vw, 18px)', fontWeight: 800, overflowWrap: 'anywhere', wordBreak: 'break-word' }}>{tx(lang, 'welcomePassTitle', { name: v.name })}</div>
               <div style={{ fontSize: '12px', opacity: 0.9 }}>{tx(lang, 'entriesLabel')}: {v.entryCount} &bull; {formatIstShort(v.lastEntryAt || new Date())}</div>
             </div>
             <div style={{ fontSize: 'clamp(18px, 5vw, 25px)', fontWeight: 900, fontFamily: 'var(--font-mono)', background: 'rgba(255,255,255,0.2)', padding: '6px 12px', borderRadius: '10px', whiteSpace: 'nowrap' }}>
@@ -851,10 +965,21 @@ export function DigitalSmartPassView({ passToken, justCheckedIn = false, initial
                       </div>
                       <div style={{ background: 'rgba(248, 250, 252, 0.78)', padding: 'clamp(6px, 2vw, 9px)', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
                         <div style={{ fontSize: 'clamp(8px, 2.2vw, 10px)', color: '#475569', fontWeight: 700 }}>{tx(lang, 'stallSharePin')}</div>
-                        <div style={{ fontSize: 'clamp(14px, 4.5vw, 21px)', fontWeight: 900, fontFamily: 'var(--font-mono)', color: '#059669' }}>{v.sharePin}</div>
+                        {data.consents?.EXHIBITOR_LEAD_SHARE?.granted === 1 ? (
+                          <div style={{ fontSize: 'clamp(14px, 4.5vw, 21px)', fontWeight: 900, fontFamily: 'var(--font-mono)', color: '#059669' }}>{v.sharePin}</div>
+                        ) : (
+                          <div style={{ fontSize: 'clamp(11px, 3vw, 14px)', fontWeight: 800, color: '#94a3b8' }} title="Enable Exhibitor Stall Lead Sharing in My DPDP Rights tab to activate PIN">
+                            PAUSED
+                          </div>
+                        )}
                       </div>
                     </div>
                   </BrandedQrCard>
+
+                  <div style={{ marginTop: '8px', padding: '8px 12px', borderRadius: '10px', background: 'var(--bg-card-subtle)', border: '1px solid var(--border-color)', fontSize: '11px', color: 'var(--text-muted)', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '4px' }}>
+                    <span>📍 {data.event.venue || 'Palace Grounds, Bengaluru'}</span>
+                    <span>🕒 Generated: <strong>{formatIstShort(v.createdAt)}</strong></span>
+                  </div>
 
                   <div style={{ display: 'flex', gap: '8px', marginTop: '14px', flexWrap: 'wrap' }}>
                     <button
@@ -976,11 +1101,11 @@ export function DigitalSmartPassView({ passToken, justCheckedIn = false, initial
                     <div className="form-grid">
                       <div className="form-group">
                         <label className="form-label">{tx(lang, 'fullName')}</label>
-                        <input className="form-control" value={editForm.name} onChange={e => setEditForm(p => ({ ...p, name: e.target.value }))} />
+                        <input maxLength={35} className="form-control" value={editForm.name} onChange={e => setEditForm(p => ({ ...p, name: e.target.value.slice(0, 35) }))} />
                       </div>
                       <div className="form-group">
                         <label className="form-label">{tx(lang, 'emailLabel')}</label>
-                        <input className="form-control" value={editForm.email} onChange={e => setEditForm(p => ({ ...p, email: e.target.value }))} />
+                        <input type="email" className="form-control" value={editForm.email} onChange={e => setEditForm(p => ({ ...p, email: e.target.value }))} />
                       </div>
                       <div className="form-group">
                         <label className="form-label">{tx(lang, 'companyLabel')}</label>
@@ -998,7 +1123,28 @@ export function DigitalSmartPassView({ passToken, justCheckedIn = false, initial
                         onChangeTaluk={taluk => setEditForm(p => ({ ...p, taluk }))}
                       />
                     </div>
-                    <button type="button" className="btn-secondary" style={{ marginTop: '10px' }} onClick={() => runDpdpAction({ action: 'CORRECT_DATA', ...editForm })}>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ marginTop: '10px' }}
+                      onClick={() => {
+                        const trimmedEditName = String(editForm.name || '').trim();
+                        if (!trimmedEditName) {
+                          setErr('Full name cannot be empty.');
+                          return;
+                        }
+                        if (trimmedEditName.length > 35) {
+                          setErr('Full name must be 35 characters or fewer.');
+                          return;
+                        }
+                        const emailCheck = validateEmailClient(editForm.email);
+                        if (emailCheck.error) {
+                          setErr(emailCheck.error);
+                          return;
+                        }
+                        runDpdpAction({ action: 'CORRECT_DATA', ...editForm, name: trimmedEditName, email: emailCheck.email });
+                      }}
+                    >
                       {tx(lang, 'saveCorrections')}
                     </button>
                   </div>

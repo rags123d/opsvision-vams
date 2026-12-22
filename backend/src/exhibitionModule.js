@@ -11,6 +11,112 @@ import { fileURLToPath } from 'url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const EXHIBITION_DB_PATH = process.env.EXHIBITION_DB_PATH || path.join(__dirname, '../exhibitions.db');
 const EXHIBITION_KEY_PATH = process.env.EXHIBITION_KEY_PATH || path.join(__dirname, '../.exhibition.key');
+const EXHIBITION_CARDS_DIR = process.env.EXHIBITION_CARDS_DIR || path.join(__dirname, '../../state/exhibition-cards');
+try { fs.mkdirSync(EXHIBITION_CARDS_DIR, { recursive: true }); } catch {}
+
+function normalizeAndValidateIndianMobile(raw, { required = true } = {}) {
+  const original = String(raw || '').trim();
+  if (!original) {
+    return required ? { error: 'A valid 10-digit Indian mobile number is required' } : { mobile: '', strippedPrefix: false };
+  }
+  if (/[^0-9+\s\-().]/.test(original)) {
+    return { error: 'Mobile number must contain digits only (no letters or symbols)' };
+  }
+  const hasPlus91 = /^\s*\+\s*91/.test(original);
+  const digits = original.replace(/\D/g, '');
+  if (digits && /^0+$/.test(digits)) {
+    return { error: 'Invalid mobile number: zeros (like 0000000000) are not allowed.' };
+  }
+  let clean10 = digits;
+  let strippedPrefix = false;
+
+  if (hasPlus91 && digits.length === 12 && digits.startsWith('91')) {
+    clean10 = digits.slice(2);
+    strippedPrefix = true;
+  } else if (digits.length === 14 && digits.startsWith('0091')) {
+    clean10 = digits.slice(4);
+    strippedPrefix = true;
+  } else if (digits.length === 12 && digits.startsWith('91')) {
+    clean10 = digits.slice(2);
+    strippedPrefix = true;
+  } else if (digits.length === 11 && digits.startsWith('0')) {
+    return { error: 'Invalid mobile number: do not start with 0. Enter a 10-digit Indian mobile starting with 6–9.' };
+  }
+
+  if (clean10.length !== 10) {
+    return { error: 'A valid 10-digit mobile number is required (without +91 or extra digits).' };
+  }
+  if (!/^[6-9]\d{9}$/.test(clean10)) {
+    return { error: 'Invalid Indian mobile number: must be 10 digits starting with 6, 7, 8, or 9.' };
+  }
+  if (/^(\d)\1{9}$/.test(clean10)) {
+    return { error: 'Invalid mobile number: repeated dummy digits are not allowed.' };
+  }
+  return { mobile: clean10, strippedPrefix };
+}
+
+function normalizeAndValidateEmail(raw) {
+  const clean = String(raw || '').trim().toLowerCase();
+  if (!clean) return { email: '' };
+  if (/\s/.test(clean) || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(clean)) {
+    return { error: 'Please enter a valid email address (e.g. name@company.com).' };
+  }
+  if (clean.length > 160) {
+    return { error: 'Email address is too long.' };
+  }
+  return { email: clean };
+}
+
+function formatDateDMY(iso) {
+  if (!iso) return '';
+  const m = String(iso).trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return String(iso).trim();
+  return `${m[3]}-${m[2]}-${m[1]}`;
+}
+
+function formatEventDateRangeDMY(startIso, endIso) {
+  const s = formatDateDMY(startIso);
+  const e = formatDateDMY(endIso);
+  if (!s && !e) return '';
+  if (!e || s === e) return s;
+  return `${s} to ${e}`;
+}
+
+function getEventConfig(ev) {
+  try {
+    return JSON.parse(ev?.config_json || '{}') || {};
+  } catch {
+    return {};
+  }
+}
+
+function getCardFilePath(passToken) {
+  const safe = String(passToken || '').replace(/[^A-Za-z0-9_-]/g, '');
+  if (!safe) return null;
+  return path.join(EXHIBITION_CARDS_DIR, `${safe}.png`);
+}
+
+function deleteCardFile(passToken) {
+  try {
+    const p = getCardFilePath(passToken);
+    if (p && fs.existsSync(p)) fs.unlinkSync(p);
+  } catch {}
+}
+
+function buildAckTextMessage({ visitorName, eventName, dateRange, signOff }) {
+  return [
+    `Dear ${visitorName},`,
+    '',
+    `Your ID card for ${eventName} scheduled on ${dateRange} has been generated and is attached with this message.`,
+    '',
+    'Please use this ID card for event entry and related purposes.',
+    '',
+    'This message is shared for your reference.',
+    '',
+    'Regards,',
+    signOff
+  ].join('\n');
+}
 
 // Load or generate dedicated AES-256 encryption key for Exhibition PII (isolated from vams.db)
 function getEncryptionKey() {
@@ -289,6 +395,26 @@ function initExhibitionDb() {
       created_at TEXT DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY(event_id) REFERENCES exhibition_events(id) ON DELETE CASCADE
     );
+
+    CREATE TABLE IF NOT EXISTS exhibition_notifications (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      event_id INTEGER NOT NULL,
+      visitor_id INTEGER NOT NULL,
+      channel TEXT NOT NULL,
+      template_name TEXT,
+      status TEXT NOT NULL DEFAULT 'QUEUED',
+      provider_message_id TEXT,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      error_message TEXT,
+      next_attempt_at TEXT,
+      sent_at TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY(event_id) REFERENCES exhibition_events(id) ON DELETE CASCADE,
+      FOREIGN KEY(visitor_id) REFERENCES exhibition_visitors(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_ex_notif_status ON exhibition_notifications(status, next_attempt_at);
+    CREATE INDEX IF NOT EXISTS idx_ex_notif_visitor ON exhibition_notifications(visitor_id, channel);
   `);
 
   // Safe schema upgrades for existing exhibitions.db files
@@ -303,6 +429,17 @@ function initExhibitionDb() {
   try { exDb.exec("ALTER TABLE exhibition_events ADD COLUMN pass_layout_json TEXT"); } catch {}
   try { exDb.exec("ALTER TABLE exhibition_visitors ADD COLUMN district TEXT"); } catch {}
   try { exDb.exec("ALTER TABLE exhibition_visitors ADD COLUMN taluk TEXT"); } catch {}
+  try { exDb.exec("ALTER TABLE exhibition_visitors ADD COLUMN email_hmac TEXT"); } catch {}
+  try { exDb.exec("CREATE INDEX IF NOT EXISTS idx_ex_visitors_event_email_hmac ON exhibition_visitors(event_id, email_hmac)"); } catch {}
+  // Backfill email_hmac for any existing non-erased rows missing it
+  try {
+    const missingEmailHmac = exDb.prepare('SELECT id, email_enc FROM exhibition_visitors WHERE email_enc IS NOT NULL AND email_hmac IS NULL AND dpdp_erased = 0').all();
+    const updHmac = exDb.prepare('UPDATE exhibition_visitors SET email_hmac=? WHERE id=?');
+    for (const row of missingEmailHmac) {
+      const dec = decryptPII(row.email_enc);
+      if (dec) updHmac.run(hmacPII(dec), row.id);
+    }
+  } catch {}
 
   seedDemoExhibitionIfEmpty(exDb);
   upgradeLegacySeededDefaults(exDb);
@@ -420,7 +557,7 @@ function csvEscape(val) {
   return s;
 }
 
-export function mountExhibitionModule(app, { secret }) {
+export function mountExhibitionModule(app, { secret, sendEmail = null }) {
   if (process.env.ENABLE_EXHIBITION_MODULE === 'false') {
     console.log('[Swagatham Exhibition] Module disabled by ENABLE_EXHIBITION_MODULE=false');
     return;
@@ -428,6 +565,316 @@ export function mountExhibitionModule(app, { secret }) {
 
   const exDb = initExhibitionDb();
   const router = express.Router();
+
+  // ==================== MSG91 WHATSAPP / SMS & EMAIL ACKNOWLEDGEMENT DISPATCHER ====================
+  let notifWorkerBusy = false;
+
+  function enqueueVisitorAcknowledgements({ event, visitorId, hasEmail, delaySeconds = 8, channels = null }) {
+    const cfg = getEventConfig(event);
+    if (cfg.ackEnabled === false && !channels) return;
+    const sendWa = channels ? channels.includes('WHATSAPP') : (cfg.ackWhatsappEnabled !== false);
+    const sendMail = channels ? channels.includes('EMAIL') : (cfg.ackEmailEnabled !== false && hasEmail);
+    const sendSms = channels ? channels.includes('SMS') : false;
+
+    const nextAt = new Date(Date.now() + Math.max(0, delaySeconds) * 1000).toISOString();
+    const waTemplate = cfg.waTemplateName || process.env.MSG91_WA_TEMPLATE_NAME || 'exhibition_pass_ack';
+    const ins = exDb.prepare(`
+      INSERT INTO exhibition_notifications (event_id, visitor_id, channel, template_name, status, next_attempt_at)
+      VALUES (?, ?, ?, ?, 'QUEUED', ?)
+    `);
+    if (sendWa) ins.run(event.id, visitorId, 'WHATSAPP', waTemplate, nextAt);
+    if (sendMail && hasEmail) ins.run(event.id, visitorId, 'EMAIL', 'exhibition_pass_ack_email', nextAt);
+    if (sendSms) ins.run(event.id, visitorId, 'SMS', process.env.MSG91_SMS_TEMPLATE_ID || 'exhibition_pass_sms', nextAt);
+  }
+
+  async function buildCardPngBuffer(passToken, expressCode, baseUrl) {
+    const cardPath = getCardFilePath(passToken);
+    if (cardPath && fs.existsSync(cardPath)) {
+      return fs.readFileSync(cardPath);
+    }
+    const passUrl = `${baseUrl}/?exhibitionPass=${passToken}`;
+    return QRCode.toBuffer(passUrl || expressCode, { margin: 2, width: 480 });
+  }
+
+  async function sendMsg91WhatsApp({ mobile10, visitorName, eventName, dateRange, signOff, passToken, cardImageUrl, templateName, langCode }) {
+    const authKey = process.env.MSG91_AUTH_KEY || '';
+    const integratedNumber = String(process.env.MSG91_WHATSAPP_INTEGRATED_NUMBER || '').replace(/\D/g, '');
+    const tplName = templateName || process.env.MSG91_WA_TEMPLATE_NAME || 'exhibition_pass_ack';
+    const tplLang = langCode || process.env.MSG91_WA_TEMPLATE_LANG || 'en';
+    const hasUrlBtn = process.env.MSG91_WA_HAS_URL_BUTTON === 'true';
+
+    const components = {
+      header_1: {
+        type: 'image',
+        value: cardImageUrl
+      },
+      body_1: { type: 'text', value: String(visitorName || 'Visitor').slice(0, 80) },
+      body_2: { type: 'text', value: String(eventName || 'Exhibition').slice(0, 120) },
+      body_3: { type: 'text', value: String(dateRange || '').slice(0, 60) },
+      body_4: { type: 'text', value: String(signOff || 'Organizer').slice(0, 60) }
+    };
+    if (hasUrlBtn) {
+      components.button_1 = { subtype: 'url', type: 'text', value: passToken };
+    }
+
+    const body = {
+      integrated_number: integratedNumber,
+      content_type: 'template',
+      payload: {
+        messaging_product: 'whatsapp',
+        type: 'template',
+        template: {
+          name: tplName,
+          language: { code: tplLang, policy: 'deterministic' },
+          to_and_components: [
+            {
+              to: [`91${mobile10}`],
+              components
+            }
+          ]
+        }
+      }
+    };
+
+    if (!authKey || !integratedNumber) {
+      const preview = buildAckTextMessage({ visitorName, eventName, dateRange, signOff });
+      console.log(`[EXHIBITION WHATSAPP SIMULATION -> ${maskMobile(mobile10)}]\n${preview}\nCard URL: ${cardImageUrl}`);
+      return { ok: true, simulated: true, providerMessageId: `SIM-WA-${Date.now()}` };
+    }
+
+    const resp = await fetch('https://control.msg91.com/api/v5/whatsapp/whatsapp-outbound-message/bulk', {
+      method: 'POST',
+      headers: {
+        accept: 'application/json',
+        'content-type': 'application/json',
+        authkey: authKey
+      },
+      body: JSON.stringify(body)
+    });
+    const text = await resp.text();
+    let data = {};
+    try { data = JSON.parse(text); } catch {}
+    if (!resp.ok || data.hasError || data.status === 'fail' || data.type === 'error') {
+      return { ok: false, error: data.message || data.errors || `HTTP ${resp.status}: ${text.slice(0, 160)}` };
+    }
+    const msgId = data.request_id || data.data?.request_id || data.data?.message_uuid || data.message_id || null;
+    return { ok: true, providerMessageId: msgId ? String(msgId) : null };
+  }
+
+  async function sendMsg91SmsFallback({ mobile10, visitorName, eventName, expressCode, passUrl }) {
+    const authKey = process.env.MSG91_AUTH_KEY || '';
+    const templateId = process.env.MSG91_SMS_TEMPLATE_ID || '';
+    if (!authKey || !templateId) {
+      console.log(`[EXHIBITION SMS SIMULATION -> ${maskMobile(mobile10)}] Pass ${expressCode} for ${eventName}: ${passUrl}`);
+      return { ok: true, simulated: true, providerMessageId: `SIM-SMS-${Date.now()}` };
+    }
+    const resp = await fetch('https://control.msg91.com/api/v5/flow/', {
+      method: 'POST',
+      headers: {
+        accept: 'application/json',
+        'content-type': 'application/json',
+        authkey: authKey
+      },
+      body: JSON.stringify({
+        template_id: templateId,
+        sender: process.env.MSG91_SMS_SENDER_ID || undefined,
+        short_url: '0',
+        recipients: [
+          {
+            mobiles: `91${mobile10}`,
+            name: String(visitorName || 'Visitor').slice(0, 30),
+            event: String(eventName || 'Exhibition').slice(0, 30),
+            code: expressCode,
+            link: passUrl
+          }
+        ]
+      })
+    });
+    const text = await resp.text();
+    let data = {};
+    try { data = JSON.parse(text); } catch {}
+    if (!resp.ok || data.type === 'error') {
+      return { ok: false, error: data.message || `SMS HTTP ${resp.status}` };
+    }
+    return { ok: true, providerMessageId: data.request_id || data.message || null };
+  }
+
+  function escapeHtml(s) {
+    return String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  async function processSingleNotification(job) {
+    const v = exDb.prepare(`
+      SELECT v.*, e.name as event_name, e.organizer_name, e.start_date, e.end_date, e.venue, e.public_base_url, e.config_json
+      FROM exhibition_visitors v
+      JOIN exhibition_events e ON e.id = v.event_id
+      WHERE v.id = ?
+    `).get(job.visitor_id);
+
+    if (!v || v.dpdp_erased) {
+      exDb.prepare("UPDATE exhibition_notifications SET status='CANCELLED', error_message='Visitor erased or removed' WHERE id=?").run(job.id);
+      return;
+    }
+
+    const cfg = getEventConfig(v);
+    const signOff = cfg.ackSignOff || v.organizer_name || 'Easy Events';
+    const dateRange = formatEventDateRangeDMY(v.start_date, v.end_date);
+    const baseUrl = (v.public_base_url && String(v.public_base_url).trim()
+      ? String(v.public_base_url).trim()
+      : (process.env.APP_PUBLIC_URL || 'http://localhost:5180')).replace(/\/+$/, '');
+    const passUrl = `${baseUrl}/?exhibitionPass=${v.pass_token}`;
+    const cardImageUrl = `${baseUrl}/api/exhibition/public/pass/${encodeURIComponent(v.pass_token)}/card.png`;
+    const attempts = (job.attempts || 0) + 1;
+
+    try {
+      let result;
+      if (job.channel === 'WHATSAPP') {
+        const mobile10 = decryptPII(v.mobile_enc);
+        if (!mobile10) {
+          exDb.prepare("UPDATE exhibition_notifications SET status='SKIPPED', attempts=?, error_message='No mobile number' WHERE id=?").run(attempts, job.id);
+          return;
+        }
+        result = await sendMsg91WhatsApp({
+          mobile10,
+          visitorName: v.name,
+          eventName: v.event_name,
+          dateRange,
+          signOff,
+          passToken: v.pass_token,
+          cardImageUrl,
+          templateName: job.template_name || cfg.waTemplateName,
+          langCode: cfg.waTemplateLang || process.env.MSG91_WA_TEMPLATE_LANG || 'en'
+        });
+      } else if (job.channel === 'EMAIL') {
+        const email = decryptPII(v.email_enc);
+        if (!email || !sendEmail) {
+          exDb.prepare("UPDATE exhibition_notifications SET status='SKIPPED', attempts=?, error_message=? WHERE id=?").run(
+            attempts,
+            !email ? 'No email address' : 'Email transport not configured',
+            job.id
+          );
+          return;
+        }
+        const pngBuffer = await buildCardPngBuffer(v.pass_token, v.express_code, baseUrl);
+        const textBody = buildAckTextMessage({ visitorName: v.name, eventName: v.event_name, dateRange, signOff }) + `\n\nExpress Entry Code: ${v.express_code}\nDigital Pass Link: ${passUrl}`;
+        const htmlBody = `
+          <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif; color: #0f172a; line-height: 1.6; max-width: 560px; margin: 0 auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 14px;">
+            <p style="margin-top:0;">Dear <strong>${escapeHtml(v.name)}</strong>,</p>
+            <p>Your ID card for <strong>${escapeHtml(v.event_name)}</strong> scheduled on <strong style="color:#059669;">${escapeHtml(dateRange)}</strong> has been generated and is attached with this message.</p>
+            <p>Please use this ID card for event entry and related purposes.</p>
+            <p style="background:#f8fafc; padding:12px 14px; border-radius:10px; border:1px solid #cbd5e1;">
+              <strong>Express Entry Code:</strong> ${escapeHtml(v.express_code)}<br/>
+              <strong>Venue:</strong> ${escapeHtml(v.venue || '-')}<br/>
+              <strong>Digital Smart Pass:</strong> <a href="${escapeHtml(passUrl)}">Open Pass</a>
+            </p>
+            <p style="font-size:13px; color:#475569;">This message is shared for your reference.</p>
+            <p style="margin-bottom:0;">Regards,<br/><strong>${escapeHtml(signOff)}</strong></p>
+          </div>
+        `;
+        const emailRes = await sendEmail({
+          to: email,
+          subject: `Your ID Card for ${v.event_name} (${v.express_code})`,
+          html: htmlBody,
+          text: textBody,
+          attachments: [
+            {
+              filename: `ID-Card-${v.express_code}.png`,
+              content: pngBuffer,
+              contentType: 'image/png'
+            }
+          ]
+        });
+        result = emailRes.success
+          ? { ok: true, simulated: Boolean(emailRes.simulated), providerMessageId: emailRes.messageId || null }
+          : { ok: false, error: emailRes.error || emailRes.reason || 'Email send failed' };
+      } else if (job.channel === 'SMS') {
+        const mobile10 = decryptPII(v.mobile_enc);
+        if (!mobile10) {
+          exDb.prepare("UPDATE exhibition_notifications SET status='SKIPPED', attempts=?, error_message='No mobile number' WHERE id=?").run(attempts, job.id);
+          return;
+        }
+        result = await sendMsg91SmsFallback({
+          mobile10,
+          visitorName: v.name,
+          eventName: v.event_name,
+          expressCode: v.express_code,
+          passUrl
+        });
+      } else {
+        exDb.prepare("UPDATE exhibition_notifications SET status='SKIPPED', attempts=?, error_message='Unsupported channel' WHERE id=?").run(attempts, job.id);
+        return;
+      }
+
+      if (result.ok) {
+        const finalStatus = result.simulated ? 'SIMULATED' : 'SENT';
+        exDb.prepare(`
+          UPDATE exhibition_notifications
+          SET status=?, provider_message_id=?, attempts=?, error_message=NULL, sent_at=CURRENT_TIMESTAMP
+          WHERE id=?
+        `).run(finalStatus, result.providerMessageId || null, attempts, job.id);
+      } else {
+        const shouldRetry = attempts < 3;
+        const retryAt = new Date(Date.now() + attempts * 30000).toISOString();
+        exDb.prepare(`
+          UPDATE exhibition_notifications
+          SET status=?, attempts=?, error_message=?, next_attempt_at=?
+          WHERE id=?
+        `).run(shouldRetry ? 'QUEUED' : 'FAILED', attempts, String(result.error || 'Send failed').slice(0, 240), shouldRetry ? retryAt : null, job.id);
+
+        // Automatic SMS fallback via same MSG91 account when WhatsApp permanently fails and SMS template is configured
+        if (!shouldRetry && job.channel === 'WHATSAPP' && process.env.MSG91_SMS_TEMPLATE_ID) {
+          exDb.prepare(`
+            INSERT INTO exhibition_notifications (event_id, visitor_id, channel, template_name, status, next_attempt_at)
+            VALUES (?, ?, 'SMS', ?, 'QUEUED', ?)
+          `).run(job.event_id, job.visitor_id, process.env.MSG91_SMS_TEMPLATE_ID, new Date().toISOString());
+        }
+      }
+    } catch (err) {
+      const shouldRetry = attempts < 3;
+      const retryAt = new Date(Date.now() + attempts * 30000).toISOString();
+      exDb.prepare(`
+        UPDATE exhibition_notifications
+        SET status=?, attempts=?, error_message=?, next_attempt_at=?
+        WHERE id=?
+      `).run(shouldRetry ? 'QUEUED' : 'FAILED', attempts, String(err?.message || 'Unexpected error').slice(0, 240), shouldRetry ? retryAt : null, job.id);
+    }
+  }
+
+  async function processPendingNotifications(forceImmediateForToken = null) {
+    if (notifWorkerBusy) return;
+    notifWorkerBusy = true;
+    try {
+      const nowIso = new Date().toISOString();
+      let jobs = [];
+      if (forceImmediateForToken) {
+        jobs = exDb.prepare(`
+          SELECT n.*
+          FROM exhibition_notifications n
+          JOIN exhibition_visitors v ON v.id = n.visitor_id
+          WHERE n.status = 'QUEUED' AND v.pass_token = ?
+          ORDER BY n.id ASC LIMIT 10
+        `).all(forceImmediateForToken);
+      } else {
+        jobs = exDb.prepare(`
+          SELECT * FROM exhibition_notifications
+          WHERE status = 'QUEUED' AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
+          ORDER BY id ASC LIMIT 20
+        `).all(nowIso);
+      }
+      for (const job of jobs) {
+        await processSingleNotification(job);
+      }
+    } catch (err) {
+      console.error('[Exhibition Notification Worker Error]', err.message);
+    } finally {
+      notifWorkerBusy = false;
+    }
+  }
+
+  const notifTimer = setInterval(() => {
+    processPendingNotifications().catch(() => {});
+  }, 15000);
+  if (typeof notifTimer.unref === 'function') notifTimer.unref();
 
   function exAudit(eventId, actorId, actorRole, action, entity, entityId, details = '') {
     try {
@@ -591,7 +1038,7 @@ export function mountExhibitionModule(app, { secret }) {
       status: ev.status,
       reentry_policy: ev.reentry_policy,
       sessions: JSON.parse(ev.sessions_json || '[]'),
-      categories: JSON.parse(ev.categories_json || '[]'),
+      categories: JSON.parse(ev.categories_json || '[]').filter(c => String(c).toUpperCase() !== 'DELEGATE'),
       branding: formatEventBranding(ev),
       dpdpNotice: formatEventNotice(ev)
     })));
@@ -612,14 +1059,14 @@ export function mountExhibitionModule(app, { secret }) {
       status: ev.status,
       reentry_policy: ev.reentry_policy,
       sessions: JSON.parse(ev.sessions_json || '[]'),
-      categories: JSON.parse(ev.categories_json || '[]'),
+      categories: JSON.parse(ev.categories_json || '[]').filter(c => String(c).toUpperCase() !== 'DELEGATE'),
       branding: formatEventBranding(ev),
       dpdpNotice: formatEventNotice(ev)
     });
   });
 
   // ==================== PUBLIC REGISTRATION (PRE-REG & ZERO-TYPING WALK-IN KIOSK) ====================
-  function registerVisitorCore({ event, body, actorUserId = null, actorRole = 'VISITOR', req }) {
+  function registerVisitorCore({ event, body, actorUserId = null, actorRole = 'VISITOR', isCoreAdmin = false, req }) {
     const {
       name,
       mobile,
@@ -637,9 +1084,24 @@ export function mountExhibitionModule(app, { secret }) {
       consent_updates = false
     } = body || {};
 
-    if (!name || !String(name).trim()) return { error: 400, message: 'Full name is required' };
-    const cleanMobile = String(mobile || '').replace(/\D/g, '');
-    if (!/^\d{10}$/.test(cleanMobile)) return { error: 400, message: 'A valid 10-digit mobile number is required' };
+    const cleanName = String(name || '').trim();
+    if (!cleanName) return { error: 400, message: 'Full name is required' };
+    if (cleanName.length > 35) return { error: 400, message: 'Full name must be 35 characters or fewer' };
+
+    const normalizedCategory = String(category || 'GENERAL').trim().toUpperCase();
+    const isAdminOrAbove = Boolean(isCoreAdmin) || ['SUPER_ADMIN', 'ADMIN', 'FIRST_CIRCLE_ADMIN'].includes(String(actorRole || '').toUpperCase());
+    if (normalizedCategory === 'DELEGATE' && !isAdminOrAbove) {
+      return { error: 403, message: 'Delegate passes can only be generated by an Admin or higher role after logging in.' };
+    }
+
+    const mobCheck = normalizeAndValidateIndianMobile(mobile, { required: true });
+    if (mobCheck.error) return { error: 400, message: mobCheck.error };
+    const cleanMobile = mobCheck.mobile;
+
+    const emailCheck = normalizeAndValidateEmail(email);
+    if (emailCheck.error) return { error: 400, message: emailCheck.error };
+    const cleanEmail = emailCheck.email;
+
     if (consent_entry !== true) {
       return { error: 400, message: 'DPDP Consent: You must explicitly consent to Event Registration & Entry Management to generate a digital pass.' };
     }
@@ -655,10 +1117,24 @@ export function mountExhibitionModule(app, { secret }) {
       };
     }
 
+    const eHmac = cleanEmail ? hmacPII(cleanEmail) : null;
+    if (eHmac) {
+      const existingEmail = exDb.prepare('SELECT id, express_code, dpdp_erased FROM exhibition_visitors WHERE event_id=? AND email_hmac=?').get(event.id, eHmac);
+      if (existingEmail && !existingEmail.dpdp_erased) {
+        return {
+          error: 409,
+          alreadyRegistered: true,
+          alreadyRegisteredEmail: true,
+          expressCodeHint: existingEmail.express_code.slice(0, 5) + '**',
+          message: 'This email address is already registered for this exhibition. Please use a different email or open your existing Digital Pass.'
+        };
+      }
+    }
+
     const expressCode = generateExpressCode(exDb);
     const passToken = 'EXPASS-' + crypto.randomBytes(12).toString('hex').toUpperCase();
     const sharePin = String(crypto.randomInt(1000, 9999));
-    const isVip = category === 'VIP' ? 1 : 0;
+    const isVip = normalizedCategory === 'VIP' ? 1 : 0;
     const regType = ['PRE_REGISTERED', 'WALK_IN', 'ASSISTED', 'VIP_INVITE'].includes(registration_type)
       ? registration_type
       : 'PRE_REGISTERED';
@@ -672,25 +1148,25 @@ export function mountExhibitionModule(app, { secret }) {
         INSERT INTO exhibition_visitors (
           event_id, express_code, pass_token, share_pin, name,
           mobile_enc, mobile_hmac, mobile_masked, mobile_last4,
-          email_enc, email_masked, company, designation, district, taluk, category, is_vip,
+          email_enc, email_hmac, email_masked, company, designation, district, taluk, category, is_vip,
           registration_type, counter_id, registered_by_user_id,
           entry_status, entry_count, first_entry_at, last_entry_at
         ) VALUES (
           ?, ?, ?, ?, ?,
           ?, ?, ?, ?,
-          ?, ?, ?, ?, ?, ?, ?, ?,
+          ?, ?, ?, ?, ?, ?, ?, ?, ?,
           ?, ?, ?,
           ?, ?, ?, ?
         )
       `).run(
-        event.id, expressCode, passToken, sharePin, String(name).trim(),
+        event.id, expressCode, passToken, sharePin, cleanName,
         encryptPII(cleanMobile), mHmac, maskMobile(cleanMobile), cleanMobile.slice(-4),
-        email ? encryptPII(String(email).trim()) : null, email ? maskEmail(email.trim()) : null,
-        company ? String(company).trim() : null,
-        designation ? String(designation).trim() : null,
-        district ? String(district).trim() : null,
-        taluk ? String(taluk).trim() : null,
-        category, isVip,
+        cleanEmail ? encryptPII(cleanEmail) : null, eHmac, cleanEmail ? maskEmail(cleanEmail) : null,
+        company ? String(company).trim().slice(0, 120) : null,
+        designation ? String(designation).trim().slice(0, 120) : null,
+        district ? String(district).trim().slice(0, 80) : null,
+        taluk ? String(taluk).trim().slice(0, 80) : null,
+        normalizedCategory, isVip,
         regType, counter_id || null, actorUserId,
         entryStatus, checkInNow ? 1 : 0,
         checkInNow ? new Date().toISOString() : null,
@@ -714,13 +1190,14 @@ export function mountExhibitionModule(app, { secret }) {
         `).run(event.id, visitorId, counter_id || 'Self Walk-In Gate', actorUserId, isVip ? 'VIP_PRIORITY' : 'OK');
       }
 
+      enqueueVisitorAcknowledgements({ event, visitorId, hasEmail: Boolean(cleanEmail), delaySeconds: 8 });
       exDb.exec('COMMIT');
     } catch (err) {
       exDb.exec('ROLLBACK');
       throw err;
     }
 
-    exAudit(event.id, actorUserId, actorRole, 'VISITOR_REGISTERED', 'VISITOR', visitorId, `${regType} (${category}) via ${counter_id || 'Online'}`);
+    exAudit(event.id, actorUserId, actorRole, 'VISITOR_REGISTERED', 'VISITOR', visitorId, `${regType} (${normalizedCategory}) via ${counter_id || 'Online'}`);
     const baseUrl = getEventBaseUrl(req, event);
     const passUrl = `${baseUrl}/?exhibitionPass=${passToken}`;
     return {
@@ -731,8 +1208,10 @@ export function mountExhibitionModule(app, { secret }) {
       sharePin,
       passUrl,
       entryStatus,
+      registrationType: regType,
       isVip: Boolean(isVip),
-      category
+      category: normalizedCategory,
+      strippedMobilePrefix: mobCheck.strippedPrefix
     };
   }
 
@@ -746,8 +1225,7 @@ export function mountExhibitionModule(app, { secret }) {
       const result = registerVisitorCore({ event: ev, body: req.body, req });
       if (result.error) return res.status(result.error).json(result);
 
-      const qrPayload = JSON.stringify({ t: 'SWAGATHAM_EX', p: result.passToken, c: result.expressCode });
-      const qr = await QRCode.toDataURL(qrPayload, { margin: 1, width: 320 });
+      const qr = await QRCode.toDataURL(result.passUrl, { margin: 1, width: 320 });
       res.status(201).json({ ...result, qr, eventName: ev.name, venue: ev.venue, branding: formatEventBranding(ev) });
     } catch (err) {
       res.status(500).json({ message: err.message || 'Registration failed' });
@@ -755,7 +1233,7 @@ export function mountExhibitionModule(app, { secret }) {
   });
 
   // ==================== DIGITAL SMART PASS & DPDP DATA PRINCIPAL RIGHTS ====================
-  async function buildPassPayload(passToken) {
+  async function buildPassPayload(passToken, req = null) {
     const v = exDb.prepare(`
       SELECT v.*, e.slug event_slug, e.name event_name, e.edition_label, e.venue event_venue, e.start_date, e.end_date,
              e.organizer_name, e.processor_name, e.organizer_logo, e.swagatham_logo, e.spandana_logo, e.banner_image, e.public_base_url, e.pass_layout_json,
@@ -794,8 +1272,11 @@ export function mountExhibitionModule(app, { secret }) {
       ORDER BY id DESC
     `).all(v.id);
 
-    const qrPayload = JSON.stringify({ t: 'SWAGATHAM_EX', p: v.pass_token, c: v.express_code });
-    const qr = v.dpdp_erased ? null : await QRCode.toDataURL(qrPayload, { margin: 1, width: 320 });
+    const baseUrl = (v.public_base_url && String(v.public_base_url).trim())
+      ? String(v.public_base_url).trim().replace(/\/+$/, '')
+      : (req ? getAppBaseUrl(req) : (process.env.APP_PUBLIC_URL || 'http://localhost:5180').replace(/\/+$/, ''));
+    const passUrl = `${baseUrl}/?exhibitionPass=${v.pass_token}`;
+    const qr = v.dpdp_erased ? null : await QRCode.toDataURL(passUrl, { margin: 1, width: 320 });
 
     return {
       visitor: {
@@ -843,9 +1324,93 @@ export function mountExhibitionModule(app, { secret }) {
   }
 
   router.get('/public/pass/:passToken', async (req, res) => {
-    const data = await buildPassPayload(req.params.passToken);
+    const data = await buildPassPayload(req.params.passToken, req);
     if (!data) return res.status(404).json({ message: 'Digital Pass not found' });
     res.json(data);
+  });
+
+  // Upload rendered branded ID card PNG (used as WhatsApp Business API image header & email attachment)
+  router.post('/public/pass/:passToken/card-image', (req, res) => {
+    const v = exDb.prepare('SELECT id, pass_token, dpdp_erased FROM exhibition_visitors WHERE pass_token=?').get(req.params.passToken);
+    if (!v) return res.status(404).json({ message: 'Digital Pass not found' });
+    if (v.dpdp_erased) return res.status(410).json({ message: 'Pass erased under DPDP Act' });
+
+    const dataUrl = String(req.body?.imageDataUrl || '');
+    const match = dataUrl.match(/^data:image\/png;base64,([A-Za-z0-9+/=\r\n]+)$/);
+    if (!match) return res.status(400).json({ message: 'Valid PNG data URL required' });
+
+    const buf = Buffer.from(match[1], 'base64');
+    if (buf.length < 100 || buf.length > 4 * 1024 * 1024) {
+      return res.status(400).json({ message: 'PNG size must be between 100 bytes and 4 MB' });
+    }
+    // Check PNG magic bytes
+    if (buf[0] !== 0x89 || buf[1] !== 0x50 || buf[2] !== 0x4E || buf[3] !== 0x47) {
+      return res.status(400).json({ message: 'Invalid PNG file signature' });
+    }
+    const filePath = getCardFilePath(v.pass_token);
+    fs.writeFileSync(filePath, buf);
+
+    // Trigger any queued acknowledgement immediately now that the branded PNG is saved
+    processPendingNotifications(v.pass_token).catch(() => {});
+    res.json({ ok: true, sizeBytes: buf.length });
+  });
+
+  // Publicly fetchable ID card PNG for Meta/MSG91 WhatsApp header media download
+  router.get('/public/pass/:passToken/card.png', async (req, res) => {
+    const v = exDb.prepare(`
+      SELECT v.pass_token, v.express_code, v.dpdp_erased, e.public_base_url
+      FROM exhibition_visitors v
+      JOIN exhibition_events e ON e.id = v.event_id
+      WHERE v.pass_token = ?
+    `).get(req.params.passToken);
+    if (!v) return res.status(404).send('Not found');
+    if (v.dpdp_erased) return res.status(410).send('Pass erased under DPDP Act');
+
+    const baseUrl = getEventBaseUrl(req, v);
+    const buf = await buildCardPngBuffer(v.pass_token, v.express_code, baseUrl);
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.send(buf);
+  });
+
+  // MSG91 WhatsApp delivery status webhook (optional secret verification via header or query)
+  router.post('/webhooks/msg91-whatsapp', (req, res) => {
+    const expected = process.env.MSG91_WEBHOOK_SECRET;
+    if (expected) {
+      const provided = req.headers['x-webhook-secret'] || req.query.secret || '';
+      if (provided !== expected) return res.status(401).json({ message: 'Unauthorized webhook' });
+    }
+    const body = req.body || {};
+    const requestId = body.request_id || body.requestId || body.message_uuid || body.data?.request_id || null;
+    const rawStatus = String(body.eventName || body.status || body.event || body.data?.status || '').toUpperCase();
+    if (requestId && rawStatus) {
+      let nextStatus = null;
+      if (rawStatus.includes('DELIVER')) nextStatus = 'DELIVERED';
+      else if (rawStatus.includes('READ')) nextStatus = 'READ';
+      else if (rawStatus.includes('FAIL') || rawStatus.includes('UNDELIV')) nextStatus = 'FAILED';
+
+      if (nextStatus) {
+        const row = exDb.prepare('SELECT * FROM exhibition_notifications WHERE provider_message_id=?').get(String(requestId));
+        if (row) {
+          exDb.prepare('UPDATE exhibition_notifications SET status=?, error_message=? WHERE id=?').run(
+            nextStatus,
+            nextStatus === 'FAILED' ? String(body.reason || body.error || rawStatus).slice(0, 240) : row.error_message,
+            row.id
+          );
+          if (nextStatus === 'FAILED' && row.channel === 'WHATSAPP' && process.env.MSG91_SMS_TEMPLATE_ID) {
+            const hasSms = exDb.prepare("SELECT id FROM exhibition_notifications WHERE visitor_id=? AND channel='SMS'").get(row.visitor_id);
+            if (!hasSms) {
+              exDb.prepare(`
+                INSERT INTO exhibition_notifications (event_id, visitor_id, channel, template_name, status, next_attempt_at)
+                VALUES (?, ?, 'SMS', ?, 'QUEUED', ?)
+              `).run(row.event_id, row.visitor_id, process.env.MSG91_SMS_TEMPLATE_ID, new Date().toISOString());
+              processPendingNotifications().catch(() => {});
+            }
+          }
+        }
+      }
+    }
+    res.json({ ok: true });
   });
 
   // DPDP Data Principal Self-Service Rights (Access, Correction, Consent Withdrawal, Erasure)
@@ -863,22 +1428,52 @@ export function mountExhibitionModule(app, { secret }) {
 
     if (action === 'CORRECT_DATA') {
       const { name, email, company, designation, district, taluk } = req.body;
+      let nextName = v.name;
+      if (name !== undefined) {
+        const trimmedName = String(name).trim();
+        if (!trimmedName) return res.status(400).json({ message: 'Full name cannot be empty.' });
+        if (trimmedName.length > 35) return res.status(400).json({ message: 'Full name must be 35 characters or fewer.' });
+        nextName = trimmedName;
+      }
+
+      let nextEmailEnc = v.email_enc;
+      let nextEmailHmac = v.email_hmac;
+      let nextEmailMasked = v.email_masked;
+      if (email !== undefined) {
+        const emailCheck = normalizeAndValidateEmail(email);
+        if (emailCheck.error) return res.status(400).json({ message: emailCheck.error });
+        const cleanEmail = emailCheck.email;
+        if (cleanEmail) {
+          const eHmac = hmacPII(cleanEmail);
+          const dup = exDb.prepare('SELECT id FROM exhibition_visitors WHERE event_id=? AND email_hmac=? AND id!=? AND dpdp_erased=0').get(v.event_id, eHmac, v.id);
+          if (dup) return res.status(409).json({ message: 'This email address is already registered to another visitor pass.' });
+          nextEmailEnc = encryptPII(cleanEmail);
+          nextEmailHmac = eHmac;
+          nextEmailMasked = maskEmail(cleanEmail);
+        } else {
+          nextEmailEnc = null;
+          nextEmailHmac = null;
+          nextEmailMasked = null;
+        }
+      }
+
       exDb.prepare(`
         UPDATE exhibition_visitors
-        SET name=?, email_enc=?, email_masked=?, company=?, designation=?, district=?, taluk=?, updated_at=CURRENT_TIMESTAMP
+        SET name=?, email_enc=?, email_hmac=?, email_masked=?, company=?, designation=?, district=?, taluk=?, updated_at=CURRENT_TIMESTAMP
         WHERE id=?
       `).run(
-        name && String(name).trim() ? String(name).trim() : v.name,
-        email !== undefined ? (email ? encryptPII(String(email).trim()) : null) : v.email_enc,
-        email !== undefined ? (email ? maskEmail(String(email).trim()) : null) : v.email_masked,
-        company !== undefined ? (company ? String(company).trim() : null) : v.company,
-        designation !== undefined ? (designation ? String(designation).trim() : null) : v.designation,
-        district !== undefined ? (district ? String(district).trim() : null) : v.district,
-        taluk !== undefined ? (taluk ? String(taluk).trim() : null) : v.taluk,
+        nextName,
+        nextEmailEnc,
+        nextEmailHmac,
+        nextEmailMasked,
+        company !== undefined ? (company ? String(company).trim().slice(0, 120) : null) : v.company,
+        designation !== undefined ? (designation ? String(designation).trim().slice(0, 120) : null) : v.designation,
+        district !== undefined ? (district ? String(district).trim().slice(0, 80) : null) : v.district,
+        taluk !== undefined ? (taluk ? String(taluk).trim().slice(0, 80) : null) : v.taluk,
         v.id
       );
       exAudit(v.event_id, null, 'DATA_PRINCIPAL', 'DPDP_CORRECTION', 'VISITOR', v.id, 'Visitor updated personal details via Digital Pass');
-      return res.json({ message: 'Personal details corrected successfully.', pass: await buildPassPayload(v.pass_token) });
+      return res.json({ message: 'Personal details corrected successfully.', pass: await buildPassPayload(v.pass_token, req) });
     }
 
     if (action === 'UPDATE_CONSENT') {
@@ -893,7 +1488,7 @@ export function mountExhibitionModule(app, { secret }) {
       `).run(v.event_id, v.id, purpose_code, g, v.notice_version, g ? null : new Date().toISOString());
 
       exAudit(v.event_id, null, 'DATA_PRINCIPAL', g ? 'DPDP_CONSENT_GRANTED' : 'DPDP_CONSENT_WITHDRAWN', 'CONSENT', v.id, `${purpose_code} = ${g}`);
-      return res.json({ message: g ? 'Consent granted.' : 'Consent withdrawn successfully.', pass: await buildPassPayload(v.pass_token) });
+      return res.json({ message: g ? 'Consent granted.' : 'Consent withdrawn successfully.', pass: await buildPassPayload(v.pass_token, req) });
     }
 
     if (action === 'REVOKE_EXHIBITOR') {
@@ -914,7 +1509,7 @@ export function mountExhibitionModule(app, { secret }) {
         throw err;
       }
       exAudit(v.event_id, null, 'DATA_PRINCIPAL', 'DPDP_EXHIBITOR_REVOKED', 'LEAD', lead.id, `Visitor revoked lead access for exhibitor #${lead.exhibitor_id}`);
-      return res.json({ message: 'Exhibitor lead access revoked immediately under DPDP Act.', pass: await buildPassPayload(v.pass_token) });
+      return res.json({ message: 'Exhibitor lead access revoked immediately under DPDP Act.', pass: await buildPassPayload(v.pass_token, req) });
     }
 
     if (action === 'ERASE_DATA') {
@@ -925,12 +1520,13 @@ export function mountExhibitionModule(app, { secret }) {
           UPDATE exhibition_visitors
           SET name='[Erased under DPDP Act]',
               mobile_enc=NULL, mobile_hmac=NULL, mobile_masked='ERASED', mobile_last4=NULL,
-              email_enc=NULL, email_masked=NULL,
+              email_enc=NULL, email_hmac=NULL, email_masked=NULL,
               company=NULL, designation=NULL, district=NULL, taluk=NULL,
               dpdp_erased=1, erased_at=?, updated_at=CURRENT_TIMESTAMP
           WHERE id=?
         `).run(now, v.id);
         exDb.prepare("UPDATE exhibitor_leads SET lead_status='CONSENT_WITHDRAWN', withdrawn_at=? WHERE visitor_id=?").run(now, v.id);
+        exDb.prepare("UPDATE exhibition_notifications SET status='CANCELLED', error_message='Visitor data erased under DPDP' WHERE visitor_id=? AND status='QUEUED'").run(v.id);
         exDb.prepare(`
           INSERT INTO dpdp_consent_logs (event_id, visitor_id, purpose_code, granted, notice_version, consent_channel, withdrawn_at)
           VALUES (?, ?, 'DATA_ERASURE_EXECUTED', 0, ?, 'PASS_PRIVACY_CENTER', ?)
@@ -940,8 +1536,9 @@ export function mountExhibitionModule(app, { secret }) {
         exDb.exec('ROLLBACK');
         throw err;
       }
+      deleteCardFile(v.pass_token);
       exAudit(v.event_id, null, 'DATA_PRINCIPAL', 'DPDP_RIGHT_TO_ERASURE', 'VISITOR', v.id, 'Visitor erased all personal data; anonymized footfall count preserved');
-      return res.json({ message: 'Your personal data has been permanently erased and redacted from all exhibitor leads.', pass: await buildPassPayload(v.pass_token) });
+      return res.json({ message: 'Your personal data has been permanently erased and redacted from all exhibitor leads.', pass: await buildPassPayload(v.pass_token, req) });
     }
 
     res.status(400).json({ message: 'Unsupported DPDP action' });
@@ -1318,6 +1915,13 @@ export function mountExhibitionModule(app, { secret }) {
 
     const groupPass = resolveGroupPassForScan(targetEventId, qrPayload);
     if (groupPass) {
+      if (targetEventId && Number(groupPass.event_id) !== Number(targetEventId)) {
+        return res.status(403).json({
+          error: 403,
+          wrongEvent: true,
+          message: 'Invalid Pass for This Event: This Group QR belongs to a different exhibition event.'
+        });
+      }
       const event = exDb.prepare('SELECT * FROM exhibition_events WHERE id=?').get(groupPass.event_id);
       const out = processGroupGateScan({
         groupPass,
@@ -1334,7 +1938,14 @@ export function mountExhibitionModule(app, { secret }) {
     }
 
     const visitor = resolveVisitorForScan(targetEventId, qrPayload);
-    if (!visitor) return res.status(404).json({ message: 'Pass not found. Try Express Code (FC-XXXX), Group Code (GRP-XXXX), or 10-digit mobile.' });
+    if (!visitor) return res.status(404).json({ message: 'Pass not found for this event. Try Express Code (FC-XXXX), Group Code (GRP-XXXX), or 10-digit mobile.' });
+    if (targetEventId && Number(visitor.event_id) !== Number(targetEventId)) {
+      return res.status(403).json({
+        error: 403,
+        wrongEvent: true,
+        message: 'Invalid Pass for This Event: This QR belongs to a different exhibition event.'
+      });
+    }
 
     const event = exDb.prepare('SELECT * FROM exhibition_events WHERE id=?').get(visitor.event_id);
     const out = processGateScan({
@@ -1358,6 +1969,10 @@ export function mountExhibitionModule(app, { secret }) {
       const targetEventId = req.exUser.event_id || eventId || null;
       const groupPass = resolveGroupPassForScan(targetEventId, s.qrPayload);
       if (groupPass) {
+        if (targetEventId && Number(groupPass.event_id) !== Number(targetEventId)) {
+          results.push({ clientScanId: s.clientScanId, ok: false, wrongEvent: true, message: 'Group QR belongs to a different event' });
+          continue;
+        }
         const event = exDb.prepare('SELECT * FROM exhibition_events WHERE id=?').get(groupPass.event_id);
         const out = processGroupGateScan({
           groupPass,
@@ -1375,6 +1990,10 @@ export function mountExhibitionModule(app, { secret }) {
       const visitor = resolveVisitorForScan(targetEventId, s.qrPayload);
       if (!visitor) {
         results.push({ clientScanId: s.clientScanId, ok: false, message: 'Pass not found' });
+        continue;
+      }
+      if (targetEventId && Number(visitor.event_id) !== Number(targetEventId)) {
+        results.push({ clientScanId: s.clientScanId, ok: false, wrongEvent: true, message: 'Pass belongs to a different event' });
         continue;
       }
       const event = exDb.prepare('SELECT * FROM exhibition_events WHERE id=?').get(visitor.event_id);
@@ -1401,11 +2020,19 @@ export function mountExhibitionModule(app, { secret }) {
         : exDb.prepare("SELECT * FROM exhibition_events WHERE status='ACTIVE' ORDER BY id DESC LIMIT 1").get();
       if (!ev) return res.status(404).json({ message: 'No active exhibition found' });
 
+      const normalizedCat = String(req.body?.category || 'GENERAL').trim().toUpperCase();
+      const isPreRegOnly = req.body?.auto_checkin === false || String(req.body?.registration_type || '').toUpperCase() === 'PRE_REGISTERED';
+      const regType = isPreRegOnly
+        ? 'PRE_REGISTERED'
+        : (normalizedCat === 'VIP' ? 'VIP_INVITE' : 'ASSISTED');
+      const autoCheckIn = isPreRegOnly ? false : (req.body?.auto_checkin !== false);
+
       const result = registerVisitorCore({
         event: ev,
-        body: { ...req.body, registration_type: req.body?.category === 'VIP' ? 'VIP_INVITE' : 'ASSISTED', auto_checkin: req.body?.auto_checkin !== false },
+        body: { ...req.body, registration_type: regType, auto_checkin: autoCheckIn },
         actorUserId: req.exUser.id,
         actorRole: req.exUser.role,
+        isCoreAdmin: Boolean(req.exUser.isCoreAdmin),
         req
       });
       if (result.error) return res.status(result.error).json(result);
@@ -1525,8 +2152,10 @@ export function mountExhibitionModule(app, { secret }) {
     const { group_name, coordinator_name = '', coordinator_mobile = '', category = 'OFFICIAL_DELEGATION', max_slots = 40, notes = '' } = req.body || {};
     if (!eventId || !group_name) return res.status(400).json({ message: 'event_id and group_name are required' });
 
-    const slots = Math.max(1, Math.min(500, Number(max_slots) || 40));
-    const cleanMob = String(coordinator_mobile || '').replace(/\D/g, '');
+    const slots = Math.max(2, Math.min(500, Number(max_slots) || 40));
+    const coordMobCheck = normalizeAndValidateIndianMobile(coordinator_mobile, { required: false });
+    if (coordMobCheck.error) return res.status(400).json({ message: coordMobCheck.error });
+    const cleanMob = coordMobCheck.mobile;
     const groupCode = 'GRP-' + crypto.randomInt(1000, 9999);
     const groupToken = 'EXGRP-' + crypto.randomBytes(10).toString('hex').toUpperCase();
 
@@ -1600,7 +2229,7 @@ export function mountExhibitionModule(app, { secret }) {
     if (!visitor) return res.status(404).json({ message: 'Visitor pass not found for this exhibition.' });
     if (visitor.dpdp_erased) return res.status(400).json({ message: 'Visitor data has been erased under DPDP.' });
 
-    // DPDP Verification: Check general exhibitor consent AND require 4-digit Share PIN from visitor's pass
+    // DPDP Verification: If visitor explicitly turned OFF Exhibitor Lead Sharing, block even with Share PIN
     const consentRow = exDb.prepare(`
       SELECT granted FROM dpdp_consent_logs
       WHERE visitor_id=? AND purpose_code='EXHIBITOR_LEAD_SHARE' AND target_exhibitor_id IS NULL
@@ -1610,10 +2239,11 @@ export function mountExhibitionModule(app, { secret }) {
     const hasGeneralConsent = consentRow && consentRow.granted === 1;
     const pinMatches = sharePin && String(sharePin).trim() === String(visitor.share_pin);
 
-    if (!pinMatches && !hasGeneralConsent) {
+    if (!hasGeneralConsent) {
       return res.status(403).json({
         requireVisitorAction: true,
-        message: 'DPDP Consent Required: This visitor has not enabled Exhibitor Lead Sharing. Ask them to confirm using their 4-digit Pass Share PIN or scan your Stall Connect QR.'
+        consentDisabled: true,
+        message: 'DPDP Consent Disabled: This visitor has turned OFF Exhibitor Stall Lead Sharing in their Digital Smart Pass. Lead capture is blocked until they re-enable consent.'
       });
     }
     if (!pinMatches) {
@@ -1789,6 +2419,7 @@ export function mountExhibitionModule(app, { secret }) {
       ...ev,
       sessions: JSON.parse(ev.sessions_json || '[]'),
       categories: JSON.parse(ev.categories_json || '[]'),
+      config: getEventConfig(ev),
       branding: formatEventBranding(ev),
       dpdpNotice: formatEventNotice(ev)
     })));
@@ -1805,18 +2436,21 @@ export function mountExhibitionModule(app, { secret }) {
     const {
       name, edition_label, venue, start_date, end_date,
       organizer_name, processor_name, organizer_logo, swagatham_logo, spandana_logo, banner_image, public_base_url,
-      pass_layout, passLayout
+      pass_layout, passLayout, config
     } = req.body || {};
 
     const incomingLayout = pass_layout !== undefined ? pass_layout : passLayout;
     const nextLayoutJson = incomingLayout !== undefined
       ? (incomingLayout ? (typeof incomingLayout === 'string' ? incomingLayout : JSON.stringify(incomingLayout)) : null)
       : ev.pass_layout_json;
+    const mergedConfig = config && typeof config === 'object'
+      ? JSON.stringify({ ...getEventConfig(ev), ...config })
+      : ev.config_json;
 
     exDb.prepare(`
       UPDATE exhibition_events
       SET name=?, edition_label=?, venue=?, start_date=?, end_date=?,
-          organizer_name=?, processor_name=?, organizer_logo=?, swagatham_logo=?, spandana_logo=?, banner_image=?, public_base_url=?, pass_layout_json=?
+          organizer_name=?, processor_name=?, organizer_logo=?, swagatham_logo=?, spandana_logo=?, banner_image=?, public_base_url=?, pass_layout_json=?, config_json=?
       WHERE id=?
     `).run(
       name && String(name).trim() ? String(name).trim() : ev.name,
@@ -1832,6 +2466,7 @@ export function mountExhibitionModule(app, { secret }) {
       banner_image !== undefined ? banner_image : ev.banner_image,
       public_base_url !== undefined ? String(public_base_url || '').trim() : ev.public_base_url,
       nextLayoutJson,
+      mergedConfig,
       ev.id
     );
     exAudit(ev.id, req.exUser.id, req.exUser.role, 'MASTER_DATA_UPDATED', 'EVENT', ev.id, `Updated Exhibition Master Data (${name || ev.name})`);
@@ -2014,13 +2649,16 @@ export function mountExhibitionModule(app, { secret }) {
     if (!req.exUser.isCoreAdmin && req.exUser.event_id !== eventId) return res.status(403).json({ message: 'Forbidden' });
 
     const totalRegistrations = exDb.prepare('SELECT COUNT(*) c FROM exhibition_visitors WHERE event_id=?').get(eventId).c;
+    const activeRegistrations = exDb.prepare('SELECT COUNT(*) c FROM exhibition_visitors WHERE event_id=? AND dpdp_erased=0').get(eventId).c;
     const preRegistrations = exDb.prepare("SELECT COUNT(*) c FROM exhibition_visitors WHERE event_id=? AND registration_type='PRE_REGISTERED'").get(eventId).c;
     const walkinRegistrations = exDb.prepare("SELECT COUNT(*) c FROM exhibition_visitors WHERE event_id=? AND registration_type='WALK_IN'").get(eventId).c;
     const assistedRegistrations = exDb.prepare("SELECT COUNT(*) c FROM exhibition_visitors WHERE event_id=? AND registration_type='ASSISTED'").get(eventId).c;
-    const vipTotal = exDb.prepare('SELECT COUNT(*) c FROM exhibition_visitors WHERE event_id=? AND is_vip=1').get(eventId).c;
+    const vipInviteRegistrations = exDb.prepare("SELECT COUNT(*) c FROM exhibition_visitors WHERE event_id=? AND registration_type='VIP_INVITE'").get(eventId).c;
+    const vipTotal = exDb.prepare('SELECT COUNT(*) c FROM exhibition_visitors WHERE event_id=? AND is_vip=1 AND dpdp_erased=0').get(eventId).c;
+    const vipAndSpeakerTotal = exDb.prepare("SELECT COUNT(*) c FROM exhibition_visitors WHERE event_id=? AND (is_vip=1 OR category='VIP' OR category='SPEAKER') AND dpdp_erased=0").get(eventId).c;
 
     const uniqueEntries = exDb.prepare('SELECT COUNT(*) c FROM exhibition_visitors WHERE event_id=? AND entry_count > 0').get(eventId).c;
-    const vipEntries = exDb.prepare('SELECT COUNT(*) c FROM exhibition_visitors WHERE event_id=? AND is_vip=1 AND entry_count > 0').get(eventId).c;
+    const vipEntries = exDb.prepare('SELECT COUNT(*) c FROM exhibition_visitors WHERE event_id=? AND (is_vip=1 OR category=\'VIP\') AND entry_count > 0').get(eventId).c;
     const currentlyInside = exDb.prepare("SELECT COUNT(*) c FROM exhibition_visitors WHERE event_id=? AND entry_status='CHECKED_IN'").get(eventId).c;
     const totalScans = exDb.prepare("SELECT COUNT(*) c FROM exhibition_entries WHERE event_id=? AND scan_type IN ('ENTRY','RE_ENTRY')").get(eventId).c;
     const duplicateFlags = exDb.prepare("SELECT COUNT(*) c FROM exhibition_entries WHERE event_id=? AND flag_status='DUPLICATE_FLAGGED'").get(eventId).c;
@@ -2035,8 +2673,14 @@ export function mountExhibitionModule(app, { secret }) {
     const conversionRate = totalRegistrations > 0 ? Math.round((uniqueEntries / totalRegistrations) * 1000) / 10 : 0;
 
     const byCategory = exDb.prepare(`
-      SELECT category, COUNT(*) as registered, SUM(CASE WHEN entry_count > 0 THEN 1 ELSE 0 END) as entered
-      FROM exhibition_visitors WHERE event_id=? GROUP BY category
+      SELECT COALESCE(NULLIF(TRIM(category), ''), 'GENERAL') as category,
+             COUNT(*) as registered,
+             SUM(CASE WHEN dpdp_erased = 0 THEN 1 ELSE 0 END) as active,
+             SUM(CASE WHEN entry_count > 0 THEN 1 ELSE 0 END) as entered
+      FROM exhibition_visitors
+      WHERE event_id=?
+      GROUP BY COALESCE(NULLIF(TRIM(category), ''), 'GENERAL')
+      ORDER BY registered DESC
     `).all(eventId);
 
     // Aggregate IST minute-by-minute, hourly, and daily footfall combining individual + group scans
@@ -2109,10 +2753,13 @@ export function mountExhibitionModule(app, { secret }) {
     res.json({
       summary: {
         totalRegistrations,
+        activeRegistrations,
         preRegistrations,
         walkinRegistrations,
         assistedRegistrations,
+        vipInviteRegistrations,
         vipTotal,
+        vipAndSpeakerTotal,
         uniqueEntries,
         vipEntries,
         currentlyInside,
@@ -2192,14 +2839,39 @@ export function mountExhibitionModule(app, { secret }) {
     const eventId = Number(req.params.eventId);
     if (!req.exUser.isCoreAdmin && req.exUser.event_id !== eventId) return res.status(403).json({ message: 'Forbidden' });
     const rows = exDb.prepare(`
-      SELECT id, express_code, pass_token, name, mobile_masked, email_masked, company, designation, district, taluk,
-             category, is_vip, registration_type, counter_id, entry_status, entry_count,
-             first_entry_at, last_entry_at, exit_at, dpdp_erased, erased_at, created_at
-      FROM exhibition_visitors
-      WHERE event_id=?
-      ORDER BY id DESC LIMIT 500
+      SELECT v.id, v.express_code, v.pass_token, v.name, v.mobile_masked, v.email_masked, v.company, v.designation, v.district, v.taluk,
+             v.category, v.is_vip, v.registration_type, v.counter_id, v.entry_status, v.entry_count,
+             v.first_entry_at, v.last_entry_at, v.exit_at, v.dpdp_erased, v.erased_at, v.created_at,
+             (SELECT status FROM exhibition_notifications n WHERE n.visitor_id=v.id AND n.channel='WHATSAPP' ORDER BY n.id DESC LIMIT 1) as ack_wa_status,
+             (SELECT status FROM exhibition_notifications n WHERE n.visitor_id=v.id AND n.channel='EMAIL' ORDER BY n.id DESC LIMIT 1) as ack_email_status,
+             (SELECT status FROM exhibition_notifications n WHERE n.visitor_id=v.id AND n.channel='SMS' ORDER BY n.id DESC LIMIT 1) as ack_sms_status
+      FROM exhibition_visitors v
+      WHERE v.event_id=?
+      ORDER BY v.id DESC LIMIT 500
     `).all(eventId);
     res.json(rows);
+  });
+
+  // Manual resend of ID card acknowledgement (MSG91 WhatsApp / Email / SMS)
+  router.post('/admin/visitors/:visitorId/resend-ack', exAuth('FIRST_CIRCLE_ADMIN', 'REG_VOLUNTEER', 'VIP_HANDLER'), async (req, res) => {
+    const visitor = exDb.prepare('SELECT * FROM exhibition_visitors WHERE id=?').get(Number(req.params.visitorId));
+    if (!visitor) return res.status(404).json({ message: 'Visitor not found' });
+    if (!req.exUser.isCoreAdmin && req.exUser.event_id !== visitor.event_id) return res.status(403).json({ message: 'Forbidden' });
+    if (visitor.dpdp_erased) return res.status(410).json({ message: 'Cannot send acknowledgement: visitor data erased under DPDP Act.' });
+
+    const ev = exDb.prepare('SELECT * FROM exhibition_events WHERE id=?').get(visitor.event_id);
+    const hasEmail = Boolean(visitor.email_enc);
+    const requestedChannels = Array.isArray(req.body?.channels) ? req.body.channels : null;
+    enqueueVisitorAcknowledgements({ event: ev, visitorId: visitor.id, hasEmail, delaySeconds: 0, channels: requestedChannels });
+    await processPendingNotifications(visitor.pass_token);
+    exAudit(ev.id, req.exUser.id, req.exUser.role, 'ACK_RESENT', 'VISITOR', visitor.id, `Resent ack for ${visitor.express_code}`);
+    const statuses = exDb.prepare(`
+      SELECT channel, status, error_message, sent_at
+      FROM exhibition_notifications
+      WHERE visitor_id=?
+      ORDER BY id DESC LIMIT 5
+    `).all(visitor.id);
+    res.json({ message: `Acknowledgement queued/sent for ${visitor.name} (${visitor.express_code}).`, statuses });
   });
 
   router.get('/admin/grievances/:eventId', exAuth('FIRST_CIRCLE_ADMIN'), (req, res) => {
@@ -2286,18 +2958,21 @@ export function mountExhibitionModule(app, { secret }) {
     let affected = 0;
     exDb.exec('BEGIN');
     try {
+      const tokensToPurge = exDb.prepare('SELECT pass_token FROM exhibition_visitors WHERE event_id=? AND dpdp_erased=0').all(eventId);
       const r = exDb.prepare(`
         UPDATE exhibition_visitors
         SET name='[Purged per DPDP Retention]',
             mobile_enc=NULL, mobile_hmac=NULL, mobile_masked='PURGED', mobile_last4=NULL,
-            email_enc=NULL, email_masked=NULL, company=NULL, designation=NULL, district=NULL, taluk=NULL,
+            email_enc=NULL, email_hmac=NULL, email_masked=NULL, company=NULL, designation=NULL, district=NULL, taluk=NULL,
             dpdp_erased=1, erased_at=?, updated_at=CURRENT_TIMESTAMP
         WHERE event_id=? AND dpdp_erased=0
       `).run(now, eventId);
       affected = Number(r.changes);
+      exDb.prepare("UPDATE exhibition_notifications SET status='CANCELLED', error_message='Purged per DPDP retention' WHERE event_id=? AND status='QUEUED'").run(eventId);
       exDb.prepare("UPDATE exhibitor_leads SET lead_status='CONSENT_WITHDRAWN', withdrawn_at=? WHERE event_id=? AND lead_status!='CONSENT_WITHDRAWN'").run(now, eventId);
       exDb.prepare("UPDATE exhibition_events SET status='ARCHIVED' WHERE id=?").run(eventId);
       exDb.exec('COMMIT');
+      for (const row of tokensToPurge) deleteCardFile(row.pass_token);
     } catch (err) {
       exDb.exec('ROLLBACK');
       throw err;
@@ -2315,6 +2990,7 @@ export function mountExhibitionModule(app, { secret }) {
     const ev = exDb.prepare('SELECT id, slug, name FROM exhibition_events WHERE id=?').get(eventId);
     if (!ev) return res.status(404).json({ message: 'Event not found' });
 
+    const tokensToDelete = exDb.prepare('SELECT pass_token FROM exhibition_visitors WHERE event_id=?').all(eventId);
     exDb.exec('BEGIN');
     try {
       exDb.prepare('DELETE FROM exhibition_audit_logs WHERE event_id=?').run(eventId);
@@ -2324,6 +3000,7 @@ export function mountExhibitionModule(app, { secret }) {
       exDb.exec('ROLLBACK');
       throw err;
     }
+    for (const row of tokensToDelete) deleteCardFile(row.pass_token);
     try { exDb.exec('VACUUM'); } catch {}
     res.json({ message: `Exhibition "${ev.name}" (${ev.slug}) cleanly detached and purged from exhibitions.db. Core vams.db untouched.` });
   });
