@@ -118,6 +118,21 @@ function buildAckTextMessage({ visitorName, eventName, dateRange, signOff }) {
   ].join('\n');
 }
 
+function buildAckKannadaTextMessage({ visitorName, eventName, dateRange, signOff }) {
+  return [
+    `ಆತ್ಮೀಯ ${visitorName || 'ಅತಿಥಿಗಳೇ'},`,
+    '',
+    `${dateRange} ರಂದು ನಡೆಯಲಿರುವ ${eventName} ಗಾಗಿ ನಿಮ್ಮ ID ಕಾರ್ಡ್ ಸಿದ್ಧವಾಗಿದೆ ಮತ್ತು ಈ ಇಮೇಲ್‌ನೊಂದಿಗೆ ಲಗತ್ತಿಸಲಾಗಿದೆ.`,
+    '',
+    'ದಯವಿಟ್ಟು ಕಾರ್ಯಕ್ರಮದ ಪ್ರವೇಶ ಮತ್ತು ಸಂಬಂಧಿತ ಉದ್ದೇಶಗಳಿಗಾಗಿ ಈ ID ಕಾರ್ಡ್ ಅನ್ನು ಬಳಸಿ.',
+    '',
+    'ಈ ಸಂದೇಶವನ್ನು ನಿಮ್ಮ ಉಲ್ಲೇಖಕ್ಕಾಗಿ ಹಂಚಿಕೊಳ್ಳಲಾಗಿದೆ.',
+    '',
+    'ಧನ್ಯವಾದಗಳು,',
+    signOff
+  ].join('\n');
+}
+
 // Load or generate dedicated AES-256 encryption key for Exhibition PII (isolated from vams.db)
 function getEncryptionKey() {
   if (process.env.EXHIBITION_DATA_KEY && process.env.EXHIBITION_DATA_KEY.length >= 64) {
@@ -175,13 +190,38 @@ function maskEmail(email) {
   return `${u}@${domain}`;
 }
 
-function getAppBaseUrl(req) {
-  if (process.env.APP_PUBLIC_URL) return process.env.APP_PUBLIC_URL.replace(/\/$/, '');
-  const origin = req.headers.origin;
-  if (origin) return origin.replace(/\/$/, '');
-  const host = req.headers['x-forwarded-host'] || req.headers.host || 'localhost:5180';
-  const proto = req.headers['x-forwarded-proto'] || req.protocol || 'http';
-  return `${proto}://${host}`.replace(':8000', ':5180');
+const DEFAULT_PUBLIC_BASE_URL = 'https://vams.spandanatech.in';
+
+function getConfiguredPublicBaseUrl(getSetting = null) {
+  const envUrl = process.env.APP_PUBLIC_URL || process.env.APP_URL;
+  if (envUrl && String(envUrl).trim()) return String(envUrl).trim().replace(/\/+$/, '');
+  if (typeof getSetting === 'function') {
+    const settingUrl = getSetting('app_url');
+    if (settingUrl && String(settingUrl).trim()) return String(settingUrl).trim().replace(/\/+$/, '');
+  }
+  return '';
+}
+
+function getAppBaseUrl(req, getSetting = null) {
+  const configured = getConfiguredPublicBaseUrl(getSetting);
+  if (configured) return configured;
+  if (req && req.headers) {
+    const origin = req.headers.origin;
+    if (origin) return String(origin).trim().replace(/\/+$/, '');
+    const referer = req.headers.referer;
+    if (referer) {
+      try {
+        const u = new URL(referer);
+        return `${u.protocol}//${u.host}`;
+      } catch {}
+    }
+    const host = req.headers['x-forwarded-host'] || req.headers.host;
+    if (host) {
+      const proto = req.headers['x-forwarded-proto'] || req.protocol || 'https';
+      return `${proto}://${host}`.replace(':8000', ':5180').replace(/\/+$/, '');
+    }
+  }
+  return DEFAULT_PUBLIC_BASE_URL;
 }
 
 function initExhibitionDb() {
@@ -557,7 +597,7 @@ function csvEscape(val) {
   return s;
 }
 
-export function mountExhibitionModule(app, { secret, sendEmail = null }) {
+export function mountExhibitionModule(app, { secret, sendEmail = null, getSetting = null }) {
   if (process.env.ENABLE_EXHIBITION_MODULE === 'false') {
     console.log('[Swagatham Exhibition] Module disabled by ENABLE_EXHIBITION_MODULE=false');
     return;
@@ -719,9 +759,7 @@ export function mountExhibitionModule(app, { secret, sendEmail = null }) {
     const cfg = getEventConfig(v);
     const signOff = cfg.ackSignOff || v.organizer_name || 'Easy Events';
     const dateRange = formatEventDateRangeDMY(v.start_date, v.end_date);
-    const baseUrl = (v.public_base_url && String(v.public_base_url).trim()
-      ? String(v.public_base_url).trim()
-      : (process.env.APP_PUBLIC_URL || 'http://localhost:5180')).replace(/\/+$/, '');
+    const baseUrl = getEventBaseUrl(null, v);
     const passUrl = `${baseUrl}/?exhibitionPass=${v.pass_token}`;
     const cardImageUrl = `${baseUrl}/api/exhibition/public/pass/${encodeURIComponent(v.pass_token)}/card.png`;
     const attempts = (job.attempts || 0) + 1;
@@ -756,24 +794,50 @@ export function mountExhibitionModule(app, { secret, sendEmail = null }) {
           return;
         }
         const pngBuffer = await buildCardPngBuffer(v.pass_token, v.express_code, baseUrl);
-        const textBody = buildAckTextMessage({ visitorName: v.name, eventName: v.event_name, dateRange, signOff }) + `\n\nExpress Entry Code: ${v.express_code}\nDigital Pass Link: ${passUrl}`;
+        const textBody = [
+          buildAckTextMessage({ visitorName: v.name, eventName: v.event_name, dateRange, signOff }),
+          '',
+          `Express Entry Code: ${v.express_code}`,
+          `Venue: ${v.venue || '-'}`,
+          `Digital Pass Link: ${passUrl}`,
+          '',
+          '----------------------------------------',
+          '',
+          buildAckKannadaTextMessage({ visitorName: v.name, eventName: v.event_name, dateRange, signOff }),
+          '',
+          `ಎಕ್ಸ್‌ಪ್ರೆಸ್ ಎಂಟ್ರಿ ಕೋಡ್: ${v.express_code}`,
+          `ಸ್ಥಳ: ${v.venue || '-'}`,
+          `ಡಿಜಿಟಲ್ ಸ್ಮಾರ್ಟ್ ಪಾಸ್ ಲಿಂಕ್: ${passUrl}`
+        ].join('\n');
         const htmlBody = `
-          <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif; color: #0f172a; line-height: 1.6; max-width: 560px; margin: 0 auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 14px;">
-            <p style="margin-top:0;">Dear <strong>${escapeHtml(v.name)}</strong>,</p>
-            <p>Your ID card for <strong>${escapeHtml(v.event_name)}</strong> scheduled on <strong style="color:#059669;">${escapeHtml(dateRange)}</strong> has been generated and is attached with this message.</p>
-            <p>Please use this ID card for event entry and related purposes.</p>
-            <p style="background:#f8fafc; padding:12px 14px; border-radius:10px; border:1px solid #cbd5e1;">
-              <strong>Express Entry Code:</strong> ${escapeHtml(v.express_code)}<br/>
-              <strong>Venue:</strong> ${escapeHtml(v.venue || '-')}<br/>
-              <strong>Digital Smart Pass:</strong> <a href="${escapeHtml(passUrl)}">Open Pass</a>
+          <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans Kannada', Arial, sans-serif; color: #0f172a; line-height: 1.65; max-width: 560px; margin: 0 auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 14px;">
+            <div style="margin-bottom: 16px;">
+              <p style="margin-top:0;">Dear <strong>${escapeHtml(v.name)}</strong>,</p>
+              <p>Your ID card for <strong>${escapeHtml(v.event_name)}</strong> scheduled on <strong style="color:#059669;">${escapeHtml(dateRange)}</strong> has been generated and is attached with this message.</p>
+              <p>Please use this ID card for event entry and related purposes.</p>
+            </div>
+            <p style="background:#f8fafc; padding:12px 14px; border-radius:10px; border:1px solid #cbd5e1; margin: 16px 0;">
+              <strong>Express Entry Code / ಎಕ್ಸ್‌ಪ್ರೆಸ್ ಎಂಟ್ರಿ ಕೋಡ್:</strong> ${escapeHtml(v.express_code)}<br/>
+              <strong>Venue / ಸ್ಥಳ:</strong> ${escapeHtml(v.venue || '-')}<br/>
+              <strong>Digital Smart Pass / ಡಿಜಿಟಲ್ ಸ್ಮಾರ್ಟ್ ಪಾಸ್:</strong> <a href="${escapeHtml(passUrl)}">Open Pass / ಪಾಸ್ ತೆರೆಯಿರಿ</a>
             </p>
-            <p style="font-size:13px; color:#475569;">This message is shared for your reference.</p>
-            <p style="margin-bottom:0;">Regards,<br/><strong>${escapeHtml(signOff)}</strong></p>
+            <p style="font-size:13px; color:#475569; margin-bottom: 8px;">This message is shared for your reference.</p>
+            <p style="margin-top:0; margin-bottom: 18px;">Regards,<br/><strong>${escapeHtml(signOff)}</strong></p>
+
+            <hr style="border: 0; border-top: 1px solid #e2e8f0; margin: 18px 0;" />
+
+            <div lang="kn" style="color: #0f172a;">
+              <p style="margin-top:0;">ಆತ್ಮೀಯ <strong>${escapeHtml(v.name || 'ಅತಿಥಿಗಳೇ')}</strong>,</p>
+              <p><strong style="color:#059669;">${escapeHtml(dateRange)}</strong> ರಂದು ನಡೆಯಲಿರುವ <strong>${escapeHtml(v.event_name)}</strong> ಗಾಗಿ ನಿಮ್ಮ ID ಕಾರ್ಡ್ ಸಿದ್ಧವಾಗಿದೆ ಮತ್ತು ಈ ಇಮೇಲ್‌ನೊಂದಿಗೆ ಲಗತ್ತಿಸಲಾಗಿದೆ.</p>
+              <p>ದಯವಿಟ್ಟು ಕಾರ್ಯಕ್ರಮದ ಪ್ರವೇಶ ಮತ್ತು ಸಂಬಂಧಿತ ಉದ್ದೇಶಗಳಿಗಾಗಿ ಈ ID ಕಾರ್ಡ್ ಅನ್ನು ಬಳಸಿ.</p>
+              <p style="font-size:13px; color:#475569;">ಈ ಸಂದೇಶವನ್ನು ನಿಮ್ಮ ಉಲ್ಲೇಖಕ್ಕಾಗಿ ಹಂಚಿಕೊಳ್ಳಲಾಗಿದೆ.</p>
+              <p style="margin-bottom:0;">ಧನ್ಯವಾದಗಳು,<br/><strong>${escapeHtml(signOff)}</strong></p>
+            </div>
           </div>
         `;
         const emailRes = await sendEmail({
           to: email,
-          subject: `Your ID Card for ${v.event_name} (${v.express_code})`,
+          subject: `Your ID Card for ${v.event_name} (${v.express_code}) | ನಿಮ್ಮ ID ಕಾರ್ಡ್`,
           html: htmlBody,
           text: textBody,
           attachments: [
@@ -966,9 +1030,9 @@ export function mountExhibitionModule(app, { secret, sendEmail = null }) {
 
   function getEventBaseUrl(req, ev) {
     if (ev && ev.public_base_url && String(ev.public_base_url).trim()) {
-      return String(ev.public_base_url).trim().replace(/\/$/, '');
+      return String(ev.public_base_url).trim().replace(/\/+$/, '');
     }
-    return getAppBaseUrl(req);
+    return getAppBaseUrl(req, getSetting);
   }
 
   const ALLOWED_LEAD_SHARE_FIELDS = ['name', 'mobile', 'email', 'company', 'designation', 'district', 'taluk'];
@@ -1272,9 +1336,7 @@ export function mountExhibitionModule(app, { secret, sendEmail = null }) {
       ORDER BY id DESC
     `).all(v.id);
 
-    const baseUrl = (v.public_base_url && String(v.public_base_url).trim())
-      ? String(v.public_base_url).trim().replace(/\/+$/, '')
-      : (req ? getAppBaseUrl(req) : (process.env.APP_PUBLIC_URL || 'http://localhost:5180').replace(/\/+$/, ''));
+    const baseUrl = getEventBaseUrl(req, v);
     const passUrl = `${baseUrl}/?exhibitionPass=${v.pass_token}`;
     const qr = v.dpdp_erased ? null : await QRCode.toDataURL(passUrl, { margin: 1, width: 320 });
 
@@ -2872,6 +2934,47 @@ export function mountExhibitionModule(app, { secret, sendEmail = null }) {
       ORDER BY id DESC LIMIT 5
     `).all(visitor.id);
     res.json({ message: `Acknowledgement queued/sent for ${visitor.name} (${visitor.express_code}).`, statuses });
+  });
+
+  // Hard-delete a single visitor (e.g., test registrations) and all linked records/card PNG
+  router.delete('/admin/visitors/:visitorId', exAuth('FIRST_CIRCLE_ADMIN'), (req, res) => {
+    const visitorId = Number(req.params.visitorId);
+    if (!Number.isInteger(visitorId) || visitorId <= 0) {
+      return res.status(400).json({ message: 'Invalid visitor ID' });
+    }
+    const visitor = exDb.prepare('SELECT id, event_id, express_code, name, pass_token FROM exhibition_visitors WHERE id=?').get(visitorId);
+    if (!visitor) return res.status(404).json({ message: 'Visitor not found' });
+    if (!req.exUser.isCoreAdmin && req.exUser.role !== 'SUPER_ADMIN' && req.exUser.event_id !== visitor.event_id) {
+      return res.status(403).json({ message: 'Forbidden' });
+    }
+
+    exDb.exec('BEGIN');
+    try {
+      // dpdp_grievances has no ON DELETE CASCADE FK to exhibition_visitors
+      exDb.prepare('DELETE FROM dpdp_grievances WHERE visitor_id=?').run(visitor.id);
+      // Cascades to exhibition_entries, dpdp_consent_logs, exhibitor_leads, exhibition_notifications
+      exDb.prepare('DELETE FROM exhibition_visitors WHERE id=?').run(visitor.id);
+      exDb.exec('COMMIT');
+    } catch (err) {
+      exDb.exec('ROLLBACK');
+      return res.status(500).json({ message: err.message || 'Failed to delete visitor' });
+    }
+
+    deleteCardFile(visitor.pass_token);
+    exAudit(
+      visitor.event_id,
+      req.exUser.id,
+      req.exUser.role,
+      'VISITOR_DELETED',
+      'VISITOR',
+      visitor.id,
+      `Deleted visitor ${visitor.name} (${visitor.express_code})`
+    );
+    res.json({
+      ok: true,
+      deletedId: visitor.id,
+      message: `Deleted visitor ${visitor.name} (${visitor.express_code}) and linked records.`
+    });
   });
 
   router.get('/admin/grievances/:eventId', exAuth('FIRST_CIRCLE_ADMIN'), (req, res) => {

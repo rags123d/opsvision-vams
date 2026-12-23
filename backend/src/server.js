@@ -2534,7 +2534,7 @@ app.get('/api/public/email-preview', (req, res) => {
   res.send(html);
 });
 
-mountExhibitionModule(app, { secret, sendEmail });
+mountExhibitionModule(app, { secret, sendEmail, getSetting });
 app.get('/api/push/vapid-public-key', (req, res) => {
   res.json({ publicKey: vapidKeys.publicKey });
 });

@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
+import jsQR from 'jsqr';
 import { tx } from './exhibitionI18nVoice.js';
+import { exApi } from './exhibitionApi.js';
 import { scanVisitingCardOcr, warmVisitingCardOcr } from './visitingCardOcr.js';
 
 export function ClearBtn({ onClick, visible, title = 'Clear field' }) {
@@ -122,11 +124,84 @@ export function QuickFillBar({
     stopCamera();
   };
 
+  const tryDecodeQrFromFile = async (file) => {
+    try {
+      const url = URL.createObjectURL(file);
+      const img = await new Promise((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = reject;
+        el.src = url;
+      });
+      URL.revokeObjectURL(url);
+      const maxDim = 900;
+      const scale = Math.min(1, maxDim / Math.max(img.width, img.height, 1));
+      const w = Math.max(1, Math.round(img.width * scale));
+      const h = Math.max(1, Math.round(img.height * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0, w, h);
+      const imgData = ctx.getImageData(0, 0, w, h);
+      const qr = jsQR(imgData.data, w, h, { inversionAttempts: 'attemptBoth' });
+      return qr?.data || null;
+    } catch {
+      return null;
+    }
+  };
+
   const handleFileChange = async (e) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
     stopCamera();
+    if (!file.type || !file.type.startsWith('image/')) {
+      setError('Only image files (JPG, PNG, WebP) are allowed. PDF, Excel, and other formats are not supported.');
+      return;
+    }
+    // Check if image contains a known exhibition pass QR before falling back to visiting card OCR
+    const qrRaw = await tryDecodeQrFromFile(file);
+    if (qrRaw) {
+      let token = '';
+      if (qrRaw.includes('exhibitionPass=')) {
+        try { token = new URL(qrRaw).searchParams.get('exhibitionPass') || ''; } catch {}
+      } else if (/^EXPASS-/i.test(qrRaw.trim())) {
+        token = qrRaw.trim();
+      } else if (qrRaw.trim().startsWith('{')) {
+        try {
+          const parsed = JSON.parse(qrRaw);
+          if (parsed.t === 'SWAGATHAM_EX' && parsed.p) token = parsed.p;
+        } catch {}
+      }
+      if (token) {
+        try {
+          const passData = await exApi(`/public/pass/${encodeURIComponent(token)}`);
+          const v = passData?.visitor;
+          if (v && !v.dpdpErased) {
+            const patch = {};
+            if (v.name) patch.name = v.name;
+            if (v.company) patch.company = v.company;
+            if (v.designation) patch.designation = v.designation;
+            if (v.district) patch.district = v.district;
+            if (v.taluk) patch.taluk = v.taluk;
+            if (v.category) patch.category = v.category;
+            if (v.mobile) patch.mobile = v.mobile;
+            if (v.email) patch.email = v.email;
+            onCardFill?.(patch, qrRaw);
+            setSummary(`Loaded visitor details from QR (${v.expressCode})`);
+            return;
+          }
+          setError('This QR pass has been erased under DPDP Act.');
+          return;
+        } catch {
+          setError('Invalid or unknown exhibition pass QR code.');
+          return;
+        }
+      }
+      setError('Invalid QR: This QR code is not a valid exhibition visitor pass.');
+      return;
+    }
     await runOcr(file);
   };
 
@@ -208,7 +283,7 @@ export function QuickFillBar({
             type="button"
             disabled={scanning}
             className="btn-secondary"
-            title="Upload Visiting Card Image (OCR)"
+            title="Upload Visiting / Business Card or Pass QR Image (JPG/PNG; gov IDs like PAN/DL are not stored for DPDP compliance)"
             style={{ fontSize: '11.5px', padding: '4px 9px', fontFamily }}
             onClick={() => { warmVisitingCardOcr(); fileInputRef.current?.click(); }}
           >

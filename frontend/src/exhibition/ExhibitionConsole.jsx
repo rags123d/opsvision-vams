@@ -1704,7 +1704,7 @@ export function ExhibitionConsole({ onExitToCore }) {
               <div style={{ overflowX: 'auto' }}>
                 <table className="data-table">
                   <thead>
-                    <tr><th>Code</th><th>Name</th><th>Mobile (Masked)</th><th>Company / Title</th><th>District / Taluk</th><th>Type</th><th>Status</th><th>Ack (WA / Mail)</th><th>Entries</th></tr>
+                    <tr><th>Code</th><th>Name</th><th>Mobile (Masked)</th><th>Company / Title</th><th>District / Taluk</th><th>Type</th><th>Status</th><th>Ack (WA / Mail)</th><th>Entries</th>{isAdmin && <th>Actions</th>}</tr>
                   </thead>
                   <tbody>
                     {visitorsList.map(v => (
@@ -1754,6 +1754,29 @@ export function ExhibitionConsole({ onExitToCore }) {
                           )}
                         </td>
                         <td>{v.entry_count}</td>
+                        {isAdmin && (
+                          <td style={{ whiteSpace: 'nowrap' }}>
+                            <button
+                              type="button"
+                              className="btn-secondary"
+                              title="Permanently delete visitor and linked records"
+                              style={{ padding: '2px 8px', fontSize: '11px', color: '#dc2626', borderColor: '#fecaca', background: '#fef2f2' }}
+                              onClick={async () => {
+                                if (!window.confirm(`Permanently delete visitor "${v.name}" (${v.express_code})?\n\nThis removes their registration, entries, leads, consents, notifications, grievances, and ID card image.`)) return;
+                                setResendMsg('');
+                                try {
+                                  const r = await exApi(`/admin/visitors/${v.id}`, { method: 'DELETE' });
+                                  setResendMsg(r.message);
+                                  loadAnalytics();
+                                } catch (err) {
+                                  setResendMsg('Error: ' + err.message);
+                                }
+                              }}
+                            >
+                              Delete
+                            </button>
+                          </td>
+                        )}
                       </tr>
                     ))}
                   </tbody>
