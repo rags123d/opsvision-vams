@@ -359,7 +359,9 @@ async function sendEmail({ to, subject, html, text, meta = null, attachments: ex
     if (html) {
       let browserHtml = html
         .replace(/cid:swagatham_logo_text/g, '/email_logo_text.png')
-        .replace(/cid:swagatham_watermark/g, '/email_watermark.png');
+        .replace(/cid:swagatham_watermark/g, '/email_watermark.png')
+        .replace(/cid:fc_logo/g, '/exhibition/email_fc_logo.png')
+        .replace(/cid:spandana_logo/g, '/exhibition/email_spandana_logo.png');
 
       // Inject interactive 1-click script for in-browser email preview testing
       const interactiveScript = `
@@ -439,14 +441,18 @@ async function sendEmail({ to, subject, html, text, meta = null, attachments: ex
 
     // Auto-attach CIDs if referenced in HTML for maximum client rendering reliability
     const attachments = [];
-    const logoTextPath = path.join(__dirname, '../../frontend/public/email_logo_text.png');
-    const watermarkPath = path.join(__dirname, '../../frontend/public/email_watermark.png');
-
-    if (html && html.includes('cid:swagatham_logo_text')) {
-      attachments.push({ filename: 'swagatham_logo_text.png', path: logoTextPath, cid: 'swagatham_logo_text' });
-    }
-    if (html && html.includes('cid:swagatham_watermark')) {
-      attachments.push({ filename: 'swagatham_watermark.png', path: watermarkPath, cid: 'swagatham_watermark' });
+    const inlineAssets = [
+      { cid: 'swagatham_logo_text', filename: 'swagatham_logo_text.png', file: path.join(__dirname, '../../frontend/public/email_logo_text.png') },
+      { cid: 'swagatham_watermark', filename: 'swagatham_watermark.png', file: path.join(__dirname, '../../frontend/public/email_watermark.png') },
+      { cid: 'fc_logo', filename: 'first-circle-logo.png', file: path.join(__dirname, '../../frontend/public/exhibition/email_fc_logo.png') },
+      { cid: 'spandana_logo', filename: 'spandana-logo.png', file: path.join(__dirname, '../../frontend/public/exhibition/email_spandana_logo.png') }
+    ];
+    if (html) {
+      for (const asset of inlineAssets) {
+        if (html.includes(`cid:${asset.cid}`) && fs.existsSync(asset.file)) {
+          attachments.push({ filename: asset.filename, path: asset.file, cid: asset.cid });
+        }
+      }
     }
 
     if (Array.isArray(extraAttachments) && extraAttachments.length > 0) {
@@ -1937,7 +1943,9 @@ app.get('/api/public/email-preview/latest', (req, res) => {
   }
   const browserHtml = (lastSentEmail.html || '')
     .replace(/cid:swagatham_logo_text/g, '/email_logo_text.png')
-    .replace(/cid:swagatham_watermark/g, '/email_watermark.png');
+    .replace(/cid:swagatham_watermark/g, '/email_watermark.png')
+    .replace(/cid:fc_logo/g, '/exhibition/email_fc_logo.png')
+    .replace(/cid:spandana_logo/g, '/exhibition/email_spandana_logo.png');
   res.setHeader('Content-Type', 'text/html');
   res.send(browserHtml);
 });

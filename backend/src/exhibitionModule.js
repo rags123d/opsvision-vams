@@ -103,6 +103,373 @@ function deleteCardFile(passToken) {
   } catch {}
 }
 
+const EN_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const KN_MONTHS = ['ಜನವರಿ', 'ಫೆಬ್ರವರಿ', 'ಮಾರ್ಚ್', 'ಏಪ್ರಿಲ್', 'ಮೇ', 'ಜೂನ್', 'ಜುಲೈ', 'ಆಗಸ್ಟ್', 'ಸೆಪ್ಟೆಂಬರ್', 'ಅಕ್ಟೋಬರ್', 'ನವೆಂಬರ್', 'ಡಿಸೆಂಬರ್'];
+
+function parseIsoDateParts(iso) {
+  const m = String(iso || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return null;
+  const year = Number(m[1]);
+  const monthIdx = Number(m[2]) - 1;
+  const day = Number(m[3]);
+  if (monthIdx < 0 || monthIdx > 11 || day < 1 || day > 31) return null;
+  return { year, monthIdx, day };
+}
+
+function formatEventDateRangeEN(startIso, endIso) {
+  const s = parseIsoDateParts(startIso);
+  const e = parseIsoDateParts(endIso);
+  if (!s && !e) return '';
+  if (!s) return `${e.day} ${EN_MONTHS[e.monthIdx]} ${e.year}`;
+  if (!e || (s.year === e.year && s.monthIdx === e.monthIdx && s.day === e.day)) {
+    return `${s.day} ${EN_MONTHS[s.monthIdx]} ${s.year}`;
+  }
+  if (s.year === e.year && s.monthIdx === e.monthIdx) {
+    return `${s.day} to ${e.day} ${EN_MONTHS[s.monthIdx]} ${s.year}`;
+  }
+  if (s.year === e.year) {
+    return `${s.day} ${EN_MONTHS[s.monthIdx]} to ${e.day} ${EN_MONTHS[e.monthIdx]} ${s.year}`;
+  }
+  return `${s.day} ${EN_MONTHS[s.monthIdx]} ${s.year} to ${e.day} ${EN_MONTHS[e.monthIdx]} ${e.year}`;
+}
+
+function formatEventDateRangeKN(startIso, endIso) {
+  const s = parseIsoDateParts(startIso);
+  const e = parseIsoDateParts(endIso);
+  if (!s && !e) return '';
+  if (!s) return `${e.year}ರ ${KN_MONTHS[e.monthIdx]} ${e.day}`;
+  if (!e || (s.year === e.year && s.monthIdx === e.monthIdx && s.day === e.day)) {
+    return `${s.year}ರ ${KN_MONTHS[s.monthIdx]} ${s.day}`;
+  }
+  if (s.year === e.year && s.monthIdx === e.monthIdx) {
+    return `${s.year}ರ ${KN_MONTHS[s.monthIdx]} ${s.day} ರಿಂದ ${e.day}`;
+  }
+  if (s.year === e.year) {
+    return `${s.year}ರ ${KN_MONTHS[s.monthIdx]} ${s.day} ರಿಂದ ${KN_MONTHS[e.monthIdx]} ${e.day}`;
+  }
+  return `${s.year}ರ ${KN_MONTHS[s.monthIdx]} ${s.day} ರಿಂದ ${e.year}ರ ${KN_MONTHS[e.monthIdx]} ${e.day}`;
+}
+
+function getExhibitionVenueKn(venueEn, cfg = {}) {
+  if (cfg && cfg.venueKn && String(cfg.venueKn).trim()) return String(cfg.venueKn).trim();
+  const v = String(venueEn || '');
+  if (/gayatri grand/i.test(v) || /palace grounds/i.test(v)) {
+    return 'ಗೇಟ್ ಸಂಖ್ಯೆ 4, ಗಾಯತ್ರಿ ಗ್ರ್ಯಾಂಡ್ ಮತ್ತು ಗಾಯತ್ರಿ ವೃಕ್ಷ, ಅರಮನೆ ಮೈದಾನ, ಬೆಂಗಳೂರು';
+  }
+  return v || '-';
+}
+
+function getExhibitionEditionShort(editionLabel) {
+  const raw = String(editionLabel || '5th Edition').split('•')[0].trim();
+  return raw || '5th Edition';
+}
+
+function getExhibitionEditionKn(editionShort) {
+  const m = String(editionShort || '').match(/(\d+)/);
+  if (m) return `${m[1]}ನೇ ಆವೃತ್ತಿ`;
+  return String(editionShort || '5ನೇ ಆವೃತ್ತಿ');
+}
+
+function buildExhibitionAckText({
+  visitorName,
+  eventName,
+  editionShort,
+  editionKn,
+  organizerName,
+  entryCode,
+  dateRangeEN,
+  dateRangeKN,
+  venueEN,
+  venueKN,
+  passUrl,
+  scheduleUrl,
+  teamEn,
+  teamKn
+}) {
+  const isFirstCircle = /first circle/i.test(String(organizerName || 'First Circle'));
+  const eventKnTitle = /udyami vokkaliga/i.test(String(eventName || ''))
+    ? `ಫಸ್ಟ್ ಸರ್ಕಲ್ ಉದ್ಯಮಿ ಒಕ್ಕಲಿಗ ಎಕ್ಸ್‌ಪೋ ${String(eventName).match(/20\d{2}/)?.[0] || '2027'}ಕ್ಕೆ`
+    : `${eventName}`;
+  const greetingOrgKn = isFirstCircle ? 'ಫಸ್ಟ್ ಸರ್ಕಲ್' : String(organizerName || 'ಫಸ್ಟ್ ಸರ್ಕಲ್');
+  const displayName = visitorName || 'Visitor';
+  const displayNameKn = visitorName || 'ಅತಿಥಿ';
+
+  return [
+    `Dear ${displayName},`,
+    '',
+    `Warm greetings from ${organizerName || 'First Circle'}!`,
+    '',
+    `Thank you for registering for the ${eventName} (${editionShort}). We are delighted to welcome you.`,
+    '',
+    'YOUR VISITOR PASS',
+    `Express Entry Code : ${entryCode}`,
+    `Dates              : ${dateRangeEN}`,
+    `Venue              : ${venueEN || '-'}`,
+    `Digital Smart Pass : ${passUrl}`,
+    '',
+    'Your ID card is attached. Please show it, or your Digital Smart Pass, at the entrance.',
+    '',
+    'Event schedule:',
+    scheduleUrl,
+    '',
+    'We look forward to seeing you!',
+    '',
+    'Warm regards,',
+    teamEn,
+    '',
+    '----------------------------------------',
+    '',
+    `ಆತ್ಮೀಯ ${displayNameKn} ಅವರೇ,`,
+    '',
+    `${greetingOrgKn} ವತಿಯಿಂದ ಆತ್ಮೀಯ ನಮಸ್ಕಾರಗಳು!`,
+    '',
+    `${eventKnTitle} (${editionKn}) ನೋಂದಾಯಿಸಿಕೊಂಡಿದ್ದಕ್ಕಾಗಿ ಧನ್ಯವಾದಗಳು. ನಿಮ್ಮನ್ನು ಸ್ವಾಗತಿಸಲು ನಮಗೆ ಸಂತೋಷವಾಗಿದೆ.`,
+    '',
+    'ನಿಮ್ಮ ಪ್ರವೇಶ ಪಾಸ್',
+    `ಎಕ್ಸ್‌ಪ್ರೆಸ್ ಎಂಟ್ರಿ ಕೋಡ್ : ${entryCode}`,
+    `ದಿನಾಂಕ : ${dateRangeKN}`,
+    `ಸ್ಥಳ : ${venueKN || '-'}`,
+    `ಡಿಜಿಟಲ್ ಸ್ಮಾರ್ಟ್ ಪಾಸ್ : ${passUrl}`,
+    '',
+    'ನಿಮ್ಮ ID ಕಾರ್ಡ್ ಲಗತ್ತಿಸಲಾಗಿದೆ. ಪ್ರವೇಶದ್ವಾರದಲ್ಲಿ ಅದನ್ನು ಅಥವಾ ಡಿಜಿಟಲ್ ಸ್ಮಾರ್ಟ್ ಪಾಸ್ ಅನ್ನು ತೋರಿಸಿ.',
+    '',
+    'ಕಾರ್ಯಕ್ರಮದ ವೇಳಾಪಟ್ಟಿ:',
+    scheduleUrl,
+    '',
+    'ನಿಮ್ಮ ಆಗಮನವನ್ನು ಎದುರು ನೋಡುತ್ತಿದ್ದೇವೆ!',
+    '',
+    'ಧನ್ಯವಾದಗಳೊಂದಿಗೆ,',
+    teamKn
+  ].join('\n');
+}
+
+function buildExhibitionVisitorEmailHtml({
+  visitorName,
+  eventName,
+  editionShort,
+  editionKn,
+  organizerName,
+  entryCode,
+  dateRangeEN,
+  dateRangeKN,
+  venueEN,
+  venueKN,
+  passUrl,
+  scheduleUrl,
+  teamEn,
+  teamKn,
+  logoTextSrc = 'cid:swagatham_logo_text',
+  watermarkSrc = 'cid:swagatham_watermark',
+  fcLogoSrc = 'cid:fc_logo',
+  spandanaLogoSrc = 'cid:spandana_logo',
+  esc = (s) => String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+}) {
+  const isFirstCircle = /first circle/i.test(String(organizerName || 'First Circle'));
+  const eventYear = String(eventName || '').match(/20\d{2}/)?.[0] || '2027';
+  const eventKnTitle = /udyami vokkaliga/i.test(String(eventName || ''))
+    ? `ಫಸ್ಟ್ ಸರ್ಕಲ್ ಉದ್ಯಮಿ ಒಕ್ಕಲಿಗ ಎಕ್ಸ್‌ಪೋ ${eventYear}ಕ್ಕೆ`
+    : eventName;
+  const greetingOrgKn = isFirstCircle ? 'ಫಸ್ಟ್ ಸರ್ಕಲ್' : String(organizerName || 'ಫಸ್ಟ್ ಸರ್ಕಲ್');
+  const displayName = visitorName || 'Visitor';
+  const displayNameKn = visitorName || 'ಅತಿಥಿ';
+
+  return `<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>${esc(eventName)} — Visitor Pass (${esc(entryCode)})</title>
+<!--[if gte mso 9]>
+<xml>
+  <o:OfficeDocumentSettings>
+    <o:AllowPNG/>
+    <o:PixelsPerInch>96</o:PixelsPerInch>
+  </o:OfficeDocumentSettings>
+</xml>
+<![endif]-->
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+Kannada:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
+  body {
+    margin: 0;
+    padding: 0;
+    background-color: #f5f3ff;
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans Kannada', Arial, sans-serif;
+    color: #1e293b;
+    -webkit-font-smoothing: antialiased;
+  }
+</style>
+</head>
+<body style="margin: 0; padding: 0; background-color: #f5f3ff; font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans Kannada', Arial, sans-serif; color: #1e293b;">
+  <table width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #f5f3ff; padding: 24px 10px;">
+    <tr>
+      <td align="center">
+        <!-- MAIN OUTER CARD CONTAINER WITH SWAGATHAM WATERMARK COVERING FULL EMAIL -->
+        <table width="100%" cellpadding="0" cellspacing="0" border="0" background="${watermarkSrc}" style="max-width: 600px; background-color: #ffffff; background-image: url('${watermarkSrc}'); background-repeat: no-repeat; background-position: center center; background-size: 460px auto; border-radius: 20px; overflow: hidden; box-shadow: 0 12px 28px -5px rgba(109, 78, 232, 0.12), 0 8px 10px -6px rgba(0,0,0,0.04); border: 1px solid #e0d7fe;">
+          <!--[if gte mso 9]>
+          <v:rect xmlns:v="urn:schemas-microsoft-com:vml" fill="true" stroke="false" style="width:600px;">
+            <v:fill type="frame" src="${watermarkSrc}" color="#ffffff" />
+            <v:textbox inset="0,0,0,0">
+          <![endif]-->
+
+          <!-- LIGHT TOP HEADER WITH FIRST CIRCLE LOGO (TOP-LEFT) & SWAGATHAM LOGO -->
+          <tr>
+            <td style="background: linear-gradient(180deg, #f5f0ff 0%, rgba(255, 255, 255, 0.78) 100%); padding: 16px 24px 20px 24px; border-bottom: 1px solid rgba(237, 233, 254, 0.9);">
+              <table width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td align="left" valign="top" style="padding-bottom: 8px;">
+                    <img src="${fcLogoSrc}" alt="First Circle" width="120" height="34" style="display: block; width: 120px; height: 34px; max-width: 100%; border: 0; background: transparent;" />
+                  </td>
+                </tr>
+                <tr>
+                  <td align="center" valign="middle">
+                    <img src="${logoTextSrc}" alt="Swagatham" width="210" style="display: block; margin: 0 auto; max-width: 210px; width: 210px; height: auto; border: 0; background: transparent;" />
+                    <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 2.5px; color: #6d4ee8; font-weight: 700; margin-top: 6px;">EXHIBITION VISITOR SUITE</div>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- MAIN CONTENT BODY (TRANSPARENT LAYERS SO WATERMARK REMAINS VISIBLE) -->
+          <tr>
+            <td style="padding: 28px 28px 24px 28px; background: transparent;">
+
+              <!-- ENGLISH SECTION -->
+              <div style="margin-bottom: 14px;">
+                <span style="display: inline-block; padding: 5px 14px; background-color: #ecfdf5; color: #047857; border-radius: 9999px; font-size: 11px; font-weight: 700; letter-spacing: 0.8px; text-transform: uppercase;">VISITOR PASS CONFIRMED</span>
+              </div>
+
+              <h2 style="margin: 0 0 14px 0; color: #0f172a; font-size: 20px; font-weight: 700; line-height: 1.3;">${esc(eventName)}</h2>
+              <p style="margin: 0 0 12px 0; font-size: 14px; color: #334155; line-height: 1.65;">Dear <strong>${esc(displayName)}</strong>,</p>
+              <p style="margin: 0 0 12px 0; font-size: 14px; color: #334155; line-height: 1.65;">Warm greetings from <strong>${esc(organizerName || 'First Circle')}</strong>!</p>
+              <p style="margin: 0 0 18px 0; font-size: 14px; color: #334155; line-height: 1.65;">Thank you for registering for the <strong>${esc(eventName)} (${esc(editionShort)})</strong>. We are delighted to welcome you.</p>
+
+              <!-- VISITOR PASS CARD (ENGLISH) -->
+              <table width="100%" cellpadding="0" cellspacing="0" border="0" style="width: 100%; border-collapse: collapse; margin: 18px 0; background: rgba(248, 250, 252, 0.58); border-radius: 12px; overflow: hidden; border: 1px solid rgba(203, 213, 225, 0.85);">
+                <tr>
+                  <td colspan="2" style="padding: 10px 16px; background: rgba(237, 233, 254, 0.65); color: #4c1d95; font-size: 11px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; border-bottom: 1px solid rgba(203, 213, 225, 0.7);">YOUR VISITOR PASS</td>
+                </tr>
+                <tr>
+                  <td style="padding: 11px 16px; font-weight: 600; color: #64748b; width: 38%; border-bottom: 1px solid rgba(226, 232, 240, 0.7); font-size: 13px; vertical-align: top;">Express Entry Code</td>
+                  <td style="padding: 11px 16px; color: #2563eb; font-weight: 700; border-bottom: 1px solid rgba(226, 232, 240, 0.7); font-size: 16px; letter-spacing: 0.4px;">${esc(entryCode)}</td>
+                </tr>
+                <tr>
+                  <td style="padding: 11px 16px; font-weight: 600; color: #64748b; border-bottom: 1px solid rgba(226, 232, 240, 0.7); font-size: 13px; vertical-align: top;">Dates</td>
+                  <td style="padding: 11px 16px; color: #0f172a; font-weight: 600; border-bottom: 1px solid rgba(226, 232, 240, 0.7); font-size: 13px;">${esc(dateRangeEN)}</td>
+                </tr>
+                <tr>
+                  <td style="padding: 11px 16px; font-weight: 600; color: #64748b; border-bottom: 1px solid rgba(226, 232, 240, 0.7); font-size: 13px; vertical-align: top;">Venue</td>
+                  <td style="padding: 11px 16px; color: #0f172a; font-weight: 600; border-bottom: 1px solid rgba(226, 232, 240, 0.7); font-size: 13px; line-height: 1.5;">${esc(venueEN || '-')}</td>
+                </tr>
+                <tr>
+                  <td style="padding: 11px 16px; font-weight: 600; color: #64748b; font-size: 13px; vertical-align: top;">Digital Smart Pass</td>
+                  <td style="padding: 11px 16px; font-size: 13px; font-weight: 700;">
+                    <a href="${esc(passUrl)}" target="_blank" style="color: #6d4ee8; text-decoration: underline;">Open Digital Smart Pass</a>
+                  </td>
+                </tr>
+              </table>
+
+              <p style="margin: 0 0 14px 0; font-size: 13.5px; color: #334155; line-height: 1.6;">Your ID card is attached. Please show it, or your Digital Smart Pass, at the entrance.</p>
+
+              <p style="margin: 0 0 16px 0; font-size: 13.5px; color: #334155; line-height: 1.6;">
+                <strong>Event schedule:</strong><br/>
+                <a href="${esc(scheduleUrl)}" target="_blank" style="color: #2563eb; text-decoration: underline; word-break: break-all;">${esc(scheduleUrl)}</a>
+              </p>
+
+              <div style="margin: 18px 0 20px 0;">
+                <a href="${esc(scheduleUrl)}" target="_blank" style="display: inline-block; padding: 10px 20px; background: linear-gradient(135deg, #6d4ee8 0%, #4c1d95 100%); color: #ffffff !important; text-decoration: none; border-radius: 8px; font-size: 13px; font-weight: 700; letter-spacing: 0.3px;">View Event Schedule</a>
+                &nbsp;&nbsp;
+                <a href="${esc(passUrl)}" target="_blank" style="display: inline-block; padding: 9px 18px; background: rgba(255, 255, 255, 0.9); color: #4c1d95 !important; text-decoration: none; border-radius: 8px; font-size: 13px; font-weight: 700; border: 1.5px solid #c4b5fd;">Open Smart Pass</a>
+              </div>
+
+              <p style="margin: 0 0 10px 0; font-size: 14px; color: #334155;">We look forward to seeing you!</p>
+              <p style="margin: 0 0 6px 0; font-size: 14px; color: #334155; line-height: 1.6;">Warm regards,<br/><strong>${esc(teamEn)}</strong></p>
+
+              <!-- BILINGUAL DIVIDER -->
+              <div style="margin: 26px 0; border-top: 1px dashed #cbd5e1;"></div>
+
+              <!-- KANNADA SECTION -->
+              <div lang="kn" style="font-family: 'Noto Sans Kannada', 'Plus Jakarta Sans', Arial, sans-serif; color: #1e293b;">
+                <div style="margin-bottom: 12px;">
+                  <span style="display: inline-block; padding: 5px 14px; background-color: #ecfdf5; color: #047857; border-radius: 9999px; font-size: 11px; font-weight: 700;">ನಿಮ್ಮ ಪ್ರವೇಶ ಪಾಸ್</span>
+                </div>
+
+                <p style="margin: 0 0 12px 0; font-size: 14px; color: #334155; line-height: 1.75;">ಆತ್ಮೀಯ <strong>${esc(displayNameKn)}</strong> ಅವರೇ,</p>
+                <p style="margin: 0 0 12px 0; font-size: 14px; color: #334155; line-height: 1.75;"><strong>${esc(greetingOrgKn)}</strong> ವತಿಯಿಂದ ಆತ್ಮೀಯ ನಮಸ್ಕಾರಗಳು!</p>
+                <p style="margin: 0 0 16px 0; font-size: 14px; color: #334155; line-height: 1.75;"><strong>${esc(eventKnTitle)} (${esc(editionKn)})</strong> ನೋಂದಾಯಿಸಿಕೊಂಡಿದ್ದಕ್ಕಾಗಿ ಧನ್ಯವಾದಗಳು. ನಿಮ್ಮನ್ನು ಸ್ವಾಗತಿಸಲು ನಮಗೆ ಸಂತೋಷವಾಗಿದೆ.</p>
+
+                <!-- VISITOR PASS CARD (KANNADA) -->
+                <table width="100%" cellpadding="0" cellspacing="0" border="0" style="width: 100%; border-collapse: collapse; margin: 16px 0; background: rgba(248, 250, 252, 0.58); border-radius: 12px; overflow: hidden; border: 1px solid rgba(203, 213, 225, 0.85);">
+                  <tr>
+                    <td colspan="2" style="padding: 10px 16px; background: rgba(237, 233, 254, 0.65); color: #4c1d95; font-size: 12px; font-weight: 700; border-bottom: 1px solid rgba(203, 213, 225, 0.7);">ನಿಮ್ಮ ಪ್ರವೇಶ ಪಾಸ್</td>
+                  </tr>
+                  <tr>
+                    <td style="padding: 11px 16px; font-weight: 600; color: #64748b; width: 42%; border-bottom: 1px solid rgba(226, 232, 240, 0.7); font-size: 13px; vertical-align: top;">ಎಕ್ಸ್‌ಪ್ರೆಸ್ ಎಂಟ್ರಿ ಕೋಡ್</td>
+                    <td style="padding: 11px 16px; color: #2563eb; font-weight: 700; border-bottom: 1px solid rgba(226, 232, 240, 0.7); font-size: 15px;">${esc(entryCode)}</td>
+                  </tr>
+                  <tr>
+                    <td style="padding: 11px 16px; font-weight: 600; color: #64748b; border-bottom: 1px solid rgba(226, 232, 240, 0.7); font-size: 13px; vertical-align: top;">ದಿನಾಂಕ</td>
+                    <td style="padding: 11px 16px; color: #0f172a; font-weight: 600; border-bottom: 1px solid rgba(226, 232, 240, 0.7); font-size: 13px;">${esc(dateRangeKN)}</td>
+                  </tr>
+                  <tr>
+                    <td style="padding: 11px 16px; font-weight: 600; color: #64748b; border-bottom: 1px solid rgba(226, 232, 240, 0.7); font-size: 13px; vertical-align: top;">ಸ್ಥಳ</td>
+                    <td style="padding: 11px 16px; color: #0f172a; font-weight: 600; border-bottom: 1px solid rgba(226, 232, 240, 0.7); font-size: 13px; line-height: 1.65;">${esc(venueKN || '-')}</td>
+                  </tr>
+                  <tr>
+                    <td style="padding: 11px 16px; font-weight: 600; color: #64748b; font-size: 13px; vertical-align: top;">ಡಿಜಿಟಲ್ ಸ್ಮಾರ್ಟ್ ಪಾಸ್</td>
+                    <td style="padding: 11px 16px; font-size: 13px; font-weight: 700;">
+                      <a href="${esc(passUrl)}" target="_blank" style="color: #6d4ee8; text-decoration: underline;">ಪಾಸ್ ತೆರೆಯಿರಿ</a>
+                    </td>
+                  </tr>
+                </table>
+
+                <p style="margin: 0 0 14px 0; font-size: 13.5px; color: #334155; line-height: 1.75;">ನಿಮ್ಮ ID ಕಾರ್ಡ್ ಲಗತ್ತಿಸಲಾಗಿದೆ. ಪ್ರವೇಶದ್ವಾರದಲ್ಲಿ ಅದನ್ನು ಅಥವಾ ಡಿಜಿಟಲ್ ಸ್ಮಾರ್ಟ್ ಪಾಸ್ ಅನ್ನು ತೋರಿಸಿ.</p>
+
+                <p style="margin: 0 0 14px 0; font-size: 13.5px; color: #334155; line-height: 1.75;">
+                  <strong>ಕಾರ್ಯಕ್ರಮದ ವೇಳಾಪಟ್ಟಿ:</strong><br/>
+                  <a href="${esc(scheduleUrl)}" target="_blank" style="color: #2563eb; text-decoration: underline; word-break: break-all;">${esc(scheduleUrl)}</a>
+                </p>
+
+                <p style="margin: 0 0 10px 0; font-size: 14px; color: #334155; line-height: 1.75;">ನಿಮ್ಮ ಆಗಮನವನ್ನು ಎದುರು ನೋಡುತ್ತಿದ್ದೇವೆ!</p>
+                <p style="margin: 0; font-size: 14px; color: #334155; line-height: 1.75;">ಧನ್ಯವಾದಗಳೊಂದಿಗೆ,<br/><strong>${esc(teamKn)}</strong></p>
+              </div>
+
+            </td>
+          </tr>
+
+          <!-- BRANDED SIGNATURE & FOOTER WITH SWAGATHAM VMS -->
+          <tr>
+            <td style="background-color: rgba(245, 243, 255, 0.78); padding: 22px 24px; border-top: 1px solid rgba(237, 233, 254, 0.9); text-align: center;">
+              <div style="margin-bottom: 6px;">
+                <img src="${logoTextSrc}" alt="Swagatham" width="128" style="display: inline-block; vertical-align: middle; max-width: 128px; height: auto; border: 0; background: transparent;" />
+                <span style="display: inline-block; vertical-align: middle; font-size: 11px; font-weight: 800; color: #6d4ee8; margin-left: 6px; padding: 2px 8px; background: #ede9fe; border-radius: 4px; letter-spacing: 0.9px;">EXHIBITION</span>
+              </div>
+              <div style="font-size: 12px; color: #6b21a8; font-weight: 600;">Visitor Access Management System</div>
+
+              <div style="margin: 14px 0 10px 0; height: 1px; background: linear-gradient(90deg, transparent, #ddd6fe, transparent);"></div>
+
+              <div style="font-size: 11px; color: #64748b; line-height: 1.6;">
+                This is an automated visitor pass email. Please carry your attached ID card or Digital Smart Pass.
+              </div>
+              <div style="margin-top: 8px; font-size: 11px; color: #64748b; line-height: 1;">
+                <span style="display: inline-block; vertical-align: middle; margin-right: 6px;">Powered by</span>
+                <img src="${spandanaLogoSrc}" alt="Spandana Innovative Technologies" width="79" height="32" style="display: inline-block; vertical-align: middle; width: 79px; height: 32px; border: 0; background: transparent;" />
+              </div>
+            </td>
+          </tr>
+
+          <!--[if gte mso 9]>
+            </v:textbox>
+          </v:rect>
+          <![endif]-->
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+}
+
 function buildAckTextMessage({ visitorName, eventName, dateRange, signOff }) {
   return [
     `Dear ${visitorName},`,
@@ -745,7 +1112,7 @@ export function mountExhibitionModule(app, { secret, sendEmail = null, getSettin
 
   async function processSingleNotification(job) {
     const v = exDb.prepare(`
-      SELECT v.*, e.name as event_name, e.organizer_name, e.start_date, e.end_date, e.venue, e.public_base_url, e.config_json
+      SELECT v.*, e.name as event_name, e.edition_label, e.organizer_name, e.start_date, e.end_date, e.venue, e.public_base_url, e.config_json
       FROM exhibition_visitors v
       JOIN exhibition_events e ON e.id = v.event_id
       WHERE v.id = ?
@@ -794,50 +1161,53 @@ export function mountExhibitionModule(app, { secret, sendEmail = null, getSettin
           return;
         }
         const pngBuffer = await buildCardPngBuffer(v.pass_token, v.express_code, baseUrl);
-        const textBody = [
-          buildAckTextMessage({ visitorName: v.name, eventName: v.event_name, dateRange, signOff }),
-          '',
-          `Express Entry Code: ${v.express_code}`,
-          `Venue: ${v.venue || '-'}`,
-          `Digital Pass Link: ${passUrl}`,
-          '',
-          '----------------------------------------',
-          '',
-          buildAckKannadaTextMessage({ visitorName: v.name, eventName: v.event_name, dateRange, signOff }),
-          '',
-          `ಎಕ್ಸ್‌ಪ್ರೆಸ್ ಎಂಟ್ರಿ ಕೋಡ್: ${v.express_code}`,
-          `ಸ್ಥಳ: ${v.venue || '-'}`,
-          `ಡಿಜಿಟಲ್ ಸ್ಮಾರ್ಟ್ ಪಾಸ್ ಲಿಂಕ್: ${passUrl}`
-        ].join('\n');
-        const htmlBody = `
-          <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans Kannada', Arial, sans-serif; color: #0f172a; line-height: 1.65; max-width: 560px; margin: 0 auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 14px;">
-            <div style="margin-bottom: 16px;">
-              <p style="margin-top:0;">Dear <strong>${escapeHtml(v.name)}</strong>,</p>
-              <p>Your ID card for <strong>${escapeHtml(v.event_name)}</strong> scheduled on <strong style="color:#059669;">${escapeHtml(dateRange)}</strong> has been generated and is attached with this message.</p>
-              <p>Please use this ID card for event entry and related purposes.</p>
-            </div>
-            <p style="background:#f8fafc; padding:12px 14px; border-radius:10px; border:1px solid #cbd5e1; margin: 16px 0;">
-              <strong>Express Entry Code / ಎಕ್ಸ್‌ಪ್ರೆಸ್ ಎಂಟ್ರಿ ಕೋಡ್:</strong> ${escapeHtml(v.express_code)}<br/>
-              <strong>Venue / ಸ್ಥಳ:</strong> ${escapeHtml(v.venue || '-')}<br/>
-              <strong>Digital Smart Pass / ಡಿಜಿಟಲ್ ಸ್ಮಾರ್ಟ್ ಪಾಸ್:</strong> <a href="${escapeHtml(passUrl)}">Open Pass / ಪಾಸ್ ತೆರೆಯಿರಿ</a>
-            </p>
-            <p style="font-size:13px; color:#475569; margin-bottom: 8px;">This message is shared for your reference.</p>
-            <p style="margin-top:0; margin-bottom: 18px;">Regards,<br/><strong>${escapeHtml(signOff)}</strong></p>
+        const organizerName = v.organizer_name || 'First Circle';
+        const editionShort = getExhibitionEditionShort(v.edition_label);
+        const editionKn = getExhibitionEditionKn(editionShort);
+        const dateRangeEN = formatEventDateRangeEN(v.start_date, v.end_date);
+        const dateRangeKN = formatEventDateRangeKN(v.start_date, v.end_date);
+        const venueEN = v.venue || 'Gate No. 4, Gayatri Grand & Gayatri Vriksha, Palace Grounds, Bengaluru';
+        const venueKN = getExhibitionVenueKn(venueEN, cfg);
+        const scheduleUrl = (cfg.scheduleUrl && String(cfg.scheduleUrl).trim()) || `${baseUrl}/api/exhibition/public/schedule`;
+        const teamEn = cfg.ackTeamEn || (/first circle/i.test(organizerName) ? 'Team First Circle' : `Team ${organizerName}`);
+        const teamKn = cfg.ackTeamKn || (/first circle/i.test(organizerName) ? 'ಫಸ್ಟ್ ಸರ್ಕಲ್ ತಂಡ' : `${organizerName} ತಂಡ`);
 
-            <hr style="border: 0; border-top: 1px solid #e2e8f0; margin: 18px 0;" />
-
-            <div lang="kn" style="color: #0f172a;">
-              <p style="margin-top:0;">ಆತ್ಮೀಯ <strong>${escapeHtml(v.name || 'ಅತಿಥಿಗಳೇ')}</strong>,</p>
-              <p><strong style="color:#059669;">${escapeHtml(dateRange)}</strong> ರಂದು ನಡೆಯಲಿರುವ <strong>${escapeHtml(v.event_name)}</strong> ಗಾಗಿ ನಿಮ್ಮ ID ಕಾರ್ಡ್ ಸಿದ್ಧವಾಗಿದೆ ಮತ್ತು ಈ ಇಮೇಲ್‌ನೊಂದಿಗೆ ಲಗತ್ತಿಸಲಾಗಿದೆ.</p>
-              <p>ದಯವಿಟ್ಟು ಕಾರ್ಯಕ್ರಮದ ಪ್ರವೇಶ ಮತ್ತು ಸಂಬಂಧಿತ ಉದ್ದೇಶಗಳಿಗಾಗಿ ಈ ID ಕಾರ್ಡ್ ಅನ್ನು ಬಳಸಿ.</p>
-              <p style="font-size:13px; color:#475569;">ಈ ಸಂದೇಶವನ್ನು ನಿಮ್ಮ ಉಲ್ಲೇಖಕ್ಕಾಗಿ ಹಂಚಿಕೊಳ್ಳಲಾಗಿದೆ.</p>
-              <p style="margin-bottom:0;">ಧನ್ಯವಾದಗಳು,<br/><strong>${escapeHtml(signOff)}</strong></p>
-            </div>
-          </div>
-        `;
+        const textBody = buildExhibitionAckText({
+          visitorName: v.name,
+          eventName: v.event_name,
+          editionShort,
+          editionKn,
+          organizerName,
+          entryCode: v.express_code,
+          dateRangeEN,
+          dateRangeKN,
+          venueEN,
+          venueKN,
+          passUrl,
+          scheduleUrl,
+          teamEn,
+          teamKn
+        });
+        const htmlBody = buildExhibitionVisitorEmailHtml({
+          visitorName: v.name,
+          eventName: v.event_name,
+          editionShort,
+          editionKn,
+          organizerName,
+          entryCode: v.express_code,
+          dateRangeEN,
+          dateRangeKN,
+          venueEN,
+          venueKN,
+          passUrl,
+          scheduleUrl,
+          teamEn,
+          teamKn,
+          esc: escapeHtml
+        });
         const emailRes = await sendEmail({
           to: email,
-          subject: `Your ID Card for ${v.event_name} (${v.express_code}) | ನಿಮ್ಮ ID ಕಾರ್ಡ್`,
+          subject: `Your Visitor Pass for ${v.event_name} (${v.express_code}) | ನಿಮ್ಮ ಪ್ರವೇಶ ಪಾಸ್`,
           html: htmlBody,
           text: textBody,
           attachments: [
@@ -1050,6 +1420,60 @@ export function mountExhibitionModule(app, { secret, sendEmail = null, getSettin
       totalEvents,
       activeEvents
     });
+  });
+
+  router.get('/public/schedule', (req, res) => {
+    const schedulePath = path.join(__dirname, '../../frontend/public/exhibition/FC Udyami Vokkaliga Expo 2027 Schedule.html');
+    if (!fs.existsSync(schedulePath)) {
+      return res.status(404).send('Event schedule file not found');
+    }
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.sendFile(schedulePath);
+  });
+
+  router.get('/public/email-preview', (req, res) => {
+    const ev = findEventBySlugOrAlias(req.query.slug) || {
+      name: 'First Circle Udyami Vokkaliga Expo 2027',
+      edition_label: '5th Edition • Udyami Vokkaliga',
+      organizer_name: 'First Circle',
+      venue: 'Gate No. 4, Gayatri Grand & Gayatri Vriksha, Palace Grounds, Bengaluru',
+      start_date: '2027-01-08',
+      end_date: '2027-01-10',
+      config_json: '{}'
+    };
+    const cfg = getEventConfig(ev);
+    const baseUrl = getEventBaseUrl(req, ev);
+    const organizerName = ev.organizer_name || 'First Circle';
+    const editionShort = getExhibitionEditionShort(ev.edition_label);
+    const editionKn = getExhibitionEditionKn(editionShort);
+    const venueEN = ev.venue || 'Gate No. 4, Gayatri Grand & Gayatri Vriksha, Palace Grounds, Bengaluru';
+    const venueKN = getExhibitionVenueKn(venueEN, cfg);
+    const passUrl = `${baseUrl}/?exhibitionPass=DEMO-TOKEN`;
+    const scheduleUrl = (cfg.scheduleUrl && String(cfg.scheduleUrl).trim()) || `${baseUrl}/api/exhibition/public/schedule`;
+    const html = buildExhibitionVisitorEmailHtml({
+      visitorName: String(req.query.name || 'Arpitha D').trim(),
+      eventName: ev.name,
+      editionShort,
+      editionKn,
+      organizerName,
+      entryCode: String(req.query.code || 'FC-3143').trim(),
+      dateRangeEN: formatEventDateRangeEN(ev.start_date, ev.end_date),
+      dateRangeKN: formatEventDateRangeKN(ev.start_date, ev.end_date),
+      venueEN,
+      venueKN,
+      passUrl,
+      scheduleUrl,
+      teamEn: cfg.ackTeamEn || (/first circle/i.test(organizerName) ? 'Team First Circle' : `Team ${organizerName}`),
+      teamKn: cfg.ackTeamKn || (/first circle/i.test(organizerName) ? 'ಫಸ್ಟ್ ಸರ್ಕಲ್ ತಂಡ' : `${organizerName} ತಂಡ`),
+      logoTextSrc: '/email_logo_text.png',
+      watermarkSrc: '/email_watermark.png',
+      fcLogoSrc: '/exhibition/email_fc_logo.png',
+      spandanaLogoSrc: '/exhibition/email_spandana_logo.png',
+      esc: escapeHtml
+    });
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.send(html);
   });
 
   router.get('/public/qr', async (req, res) => {
