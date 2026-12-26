@@ -142,12 +142,18 @@ function formatEventDateRangeKN(startIso, endIso) {
     return `${s.year}ರ ${KN_MONTHS[s.monthIdx]} ${s.day}`;
   }
   if (s.year === e.year && s.monthIdx === e.monthIdx) {
-    return `${s.year}ರ ${KN_MONTHS[s.monthIdx]} ${s.day} ರಿಂದ ${e.day}`;
+    const span = e.day - s.day;
+    if (span >= 1 && span <= 6) {
+      const days = [];
+      for (let d = s.day; d <= e.day; d++) days.push(String(d));
+      return `${s.year}ರ ${KN_MONTHS[s.monthIdx]} ${days.slice(0, -1).join(', ')} ಮತ್ತು ${days[days.length - 1]}`;
+    }
+    return `${s.year}ರ ${KN_MONTHS[s.monthIdx]} ${s.day} ರಿಂದ ${e.day} ರವರೆಗೆ`;
   }
   if (s.year === e.year) {
-    return `${s.year}ರ ${KN_MONTHS[s.monthIdx]} ${s.day} ರಿಂದ ${KN_MONTHS[e.monthIdx]} ${e.day}`;
+    return `${s.year}ರ ${KN_MONTHS[s.monthIdx]} ${s.day} ರಿಂದ ${KN_MONTHS[e.monthIdx]} ${e.day} ರವರೆಗೆ`;
   }
-  return `${s.year}ರ ${KN_MONTHS[s.monthIdx]} ${s.day} ರಿಂದ ${e.year}ರ ${KN_MONTHS[e.monthIdx]} ${e.day}`;
+  return `${s.year}ರ ${KN_MONTHS[s.monthIdx]} ${s.day} ರಿಂದ ${e.year}ರ ${KN_MONTHS[e.monthIdx]} ${e.day} ರವರೆಗೆ`;
 }
 
 function getExhibitionVenueKn(venueEn, cfg = {}) {
@@ -188,11 +194,12 @@ function buildExhibitionAckText({
 }) {
   const isFirstCircle = /first circle/i.test(String(organizerName || 'First Circle'));
   const eventKnTitle = /udyami vokkaliga/i.test(String(eventName || ''))
-    ? `ಫಸ್ಟ್ ಸರ್ಕಲ್ ಉದ್ಯಮಿ ಒಕ್ಕಲಿಗ ಎಕ್ಸ್‌ಪೋ ${String(eventName).match(/20\d{2}/)?.[0] || '2027'}ಕ್ಕೆ`
+    ? `ಫಸ್ಟ್ ಸರ್ಕಲ್ ಉದ್ಯಮಿ ಒಕ್ಕಲಿಗ ಎಕ್ಸ್‌ಪೋ ${String(eventName).match(/20\d{2}/)?.[0] || '2027'}`
     : `${eventName}`;
   const greetingOrgKn = isFirstCircle ? 'ಫಸ್ಟ್ ಸರ್ಕಲ್' : String(organizerName || 'ಫಸ್ಟ್ ಸರ್ಕಲ್');
   const displayName = visitorName || 'Visitor';
-  const displayNameKn = visitorName || 'ಅತಿಥಿ';
+  const salutationKn = visitorName ? `ಆತ್ಮೀಯ ${visitorName} ಅವರೇ,` : 'ಆತ್ಮೀಯ ಅತಿಥಿಗಳೇ,';
+  const editionKnPhrase = /ಆವೃತ್ತಿ$/.test(String(editionKn || '').trim()) ? `${String(editionKn).trim()}ಯ` : `(${editionKn})`;
 
   return [
     `Dear ${displayName},`,
@@ -219,27 +226,28 @@ function buildExhibitionAckText({
     '',
     '----------------------------------------',
     '',
-    `ಆತ್ಮೀಯ ${displayNameKn} ಅವರೇ,`,
+    salutationKn,
     '',
-    `${greetingOrgKn} ವತಿಯಿಂದ ಆತ್ಮೀಯ ನಮಸ್ಕಾರಗಳು!`,
+    `${greetingOrgKn} ವತಿಯಿಂದ ನಿಮಗೆ ಆದರದ ಸ್ವಾಗತ.`,
     '',
-    `${eventKnTitle} (${editionKn}) ನೋಂದಾಯಿಸಿಕೊಂಡಿದ್ದಕ್ಕಾಗಿ ಧನ್ಯವಾದಗಳು. ನಿಮ್ಮನ್ನು ಸ್ವಾಗತಿಸಲು ನಮಗೆ ಸಂತೋಷವಾಗಿದೆ.`,
+    `${editionKnPhrase} ${eventKnTitle} ಕಾರ್ಯಕ್ರಮಕ್ಕೆ ನೀವು ನೋಂದಾಯಿಸಿಕೊಂಡಿರುವುದಕ್ಕೆ ಧನ್ಯವಾದಗಳು. ನಿಮ್ಮ ಆಗಮನದ ನಿರೀಕ್ಷೆಯಲ್ಲಿ ನಾವು.`,
     '',
-    'ನಿಮ್ಮ ಪ್ರವೇಶ ಪಾಸ್',
-    `ಎಕ್ಸ್‌ಪ್ರೆಸ್ ಎಂಟ್ರಿ ಕೋಡ್ : ${entryCode}`,
-    `ದಿನಾಂಕ : ${dateRangeKN}`,
-    `ಸ್ಥಳ : ${venueKN || '-'}`,
-    `ಡಿಜಿಟಲ್ ಸ್ಮಾರ್ಟ್ ಪಾಸ್ : ${passUrl}`,
+    'ನಿಮ್ಮ ಪ್ರವೇಶ ಪತ್ರದ ವಿವರ',
+    `ತ್ವರಿತ ಪ್ರವೇಶ ಸಂಖ್ಯೆ: ${entryCode}`,
+    `ದಿನಾಂಕ: ${dateRangeKN}`,
+    `ಸ್ಥಳ: ${venueKN || '-'}`,
+    `ಡಿಜಿಟಲ್ ಸ್ಮಾರ್ಟ್ ಪಾಸ್: ${passUrl}`,
     '',
-    'ನಿಮ್ಮ ID ಕಾರ್ಡ್ ಲಗತ್ತಿಸಲಾಗಿದೆ. ಪ್ರವೇಶದ್ವಾರದಲ್ಲಿ ಅದನ್ನು ಅಥವಾ ಡಿಜಿಟಲ್ ಸ್ಮಾರ್ಟ್ ಪಾಸ್ ಅನ್ನು ತೋರಿಸಿ.',
+    'ನಿಮ್ಮ ಗುರುತಿನ ಚೀಟಿಯನ್ನು ಇದರೊಂದಿಗೆ ಲಗತ್ತಿಸಿದ್ದೇವೆ. ಪ್ರವೇಶದ್ವಾರದಲ್ಲಿ ಈ ಚೀಟಿ ಅಥವಾ ಡಿಜಿಟಲ್ ಸ್ಮಾರ್ಟ್ ಪಾಸ್ ಅನ್ನು ದಯವಿಟ್ಟು ತೋರಿಸಿ.',
     '',
-    'ಕಾರ್ಯಕ್ರಮದ ವೇಳಾಪಟ್ಟಿ:',
-    scheduleUrl,
+    `ಕಾರ್ಯಕ್ರಮದ ವೇಳಾಪಟ್ಟಿ: ${scheduleUrl}`,
     '',
-    'ನಿಮ್ಮ ಆಗಮನವನ್ನು ಎದುರು ನೋಡುತ್ತಿದ್ದೇವೆ!',
+    'ಬನ್ನಿ, ಎಕ್ಸ್‌ಪೋದಲ್ಲಿ ಭೇಟಿಯಾಗೋಣ!',
     '',
-    'ಧನ್ಯವಾದಗಳೊಂದಿಗೆ,',
-    teamKn
+    'ಆದರಪೂರ್ವಕ ವಂದನೆಗಳೊಂದಿಗೆ,',
+    teamKn,
+    '',
+    'ಇದು ಸ್ವಯಂಚಾಲಿತವಾಗಿ ಕಳುಹಿಸಲಾದ ಇಮೇಲ್. ಬರುವಾಗ ನಿಮ್ಮ ಗುರುತಿನ ಚೀಟಿ ಅಥವಾ ಡಿಜಿಟಲ್ ಸ್ಮಾರ್ಟ್ ಪಾಸ್ ಜೊತೆಗಿರಲಿ.'
   ].join('\n');
 }
 
@@ -267,11 +275,14 @@ function buildExhibitionVisitorEmailHtml({
   const isFirstCircle = /first circle/i.test(String(organizerName || 'First Circle'));
   const eventYear = String(eventName || '').match(/20\d{2}/)?.[0] || '2027';
   const eventKnTitle = /udyami vokkaliga/i.test(String(eventName || ''))
-    ? `ಫಸ್ಟ್ ಸರ್ಕಲ್ ಉದ್ಯಮಿ ಒಕ್ಕಲಿಗ ಎಕ್ಸ್‌ಪೋ ${eventYear}ಕ್ಕೆ`
+    ? `ಫಸ್ಟ್ ಸರ್ಕಲ್ ಉದ್ಯಮಿ ಒಕ್ಕಲಿಗ ಎಕ್ಸ್‌ಪೋ ${eventYear}`
     : eventName;
   const greetingOrgKn = isFirstCircle ? 'ಫಸ್ಟ್ ಸರ್ಕಲ್' : String(organizerName || 'ಫಸ್ಟ್ ಸರ್ಕಲ್');
   const displayName = visitorName || 'Visitor';
-  const displayNameKn = visitorName || 'ಅತಿಥಿ';
+  const salutationKnHtml = visitorName
+    ? `ಆತ್ಮೀಯ <strong>${esc(visitorName)}</strong> ಅವರೇ,`
+    : 'ಆತ್ಮೀಯ <strong>ಅತಿಥಿಗಳೇ</strong>,';
+  const editionKnPhrase = /ಆವೃತ್ತಿ$/.test(String(editionKn || '').trim()) ? `${String(editionKn).trim()}ಯ` : `(${editionKn})`;
 
   return `<!DOCTYPE html>
 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
@@ -391,20 +402,20 @@ function buildExhibitionVisitorEmailHtml({
               <!-- KANNADA SECTION -->
               <div lang="kn" style="font-family: 'Noto Sans Kannada', 'Plus Jakarta Sans', Arial, sans-serif; color: #1e293b;">
                 <div style="margin-bottom: 12px;">
-                  <span style="display: inline-block; padding: 5px 14px; background-color: #ecfdf5; color: #047857; border-radius: 9999px; font-size: 11px; font-weight: 700;">ನಿಮ್ಮ ಪ್ರವೇಶ ಪಾಸ್</span>
+                  <span style="display: inline-block; padding: 5px 14px; background-color: #ecfdf5; color: #047857; border-radius: 9999px; font-size: 11px; font-weight: 700;">ನೋಂದಣಿ ದೃಢಪಟ್ಟಿದೆ</span>
                 </div>
 
-                <p style="margin: 0 0 12px 0; font-size: 14px; color: #334155; line-height: 1.75;">ಆತ್ಮೀಯ <strong>${esc(displayNameKn)}</strong> ಅವರೇ,</p>
-                <p style="margin: 0 0 12px 0; font-size: 14px; color: #334155; line-height: 1.75;"><strong>${esc(greetingOrgKn)}</strong> ವತಿಯಿಂದ ಆತ್ಮೀಯ ನಮಸ್ಕಾರಗಳು!</p>
-                <p style="margin: 0 0 16px 0; font-size: 14px; color: #334155; line-height: 1.75;"><strong>${esc(eventKnTitle)} (${esc(editionKn)})</strong> ನೋಂದಾಯಿಸಿಕೊಂಡಿದ್ದಕ್ಕಾಗಿ ಧನ್ಯವಾದಗಳು. ನಿಮ್ಮನ್ನು ಸ್ವಾಗತಿಸಲು ನಮಗೆ ಸಂತೋಷವಾಗಿದೆ.</p>
+                <p style="margin: 0 0 12px 0; font-size: 14px; color: #334155; line-height: 1.75;">${salutationKnHtml}</p>
+                <p style="margin: 0 0 12px 0; font-size: 14px; color: #334155; line-height: 1.75;"><strong>${esc(greetingOrgKn)}</strong> ವತಿಯಿಂದ ನಿಮಗೆ ಆದರದ ಸ್ವಾಗತ.</p>
+                <p style="margin: 0 0 16px 0; font-size: 14px; color: #334155; line-height: 1.75;"><strong>${esc(editionKnPhrase)} ${esc(eventKnTitle)}</strong> ಕಾರ್ಯಕ್ರಮಕ್ಕೆ ನೀವು ನೋಂದಾಯಿಸಿಕೊಂಡಿರುವುದಕ್ಕೆ ಧನ್ಯವಾದಗಳು. ನಿಮ್ಮ ಆಗಮನದ ನಿರೀಕ್ಷೆಯಲ್ಲಿ ನಾವು.</p>
 
                 <!-- VISITOR PASS CARD (KANNADA) -->
                 <table width="100%" cellpadding="0" cellspacing="0" border="0" style="width: 100%; border-collapse: collapse; margin: 16px 0; background: rgba(248, 250, 252, 0.58); border-radius: 12px; overflow: hidden; border: 1px solid rgba(203, 213, 225, 0.85);">
                   <tr>
-                    <td colspan="2" style="padding: 10px 16px; background: rgba(237, 233, 254, 0.65); color: #4c1d95; font-size: 12px; font-weight: 700; border-bottom: 1px solid rgba(203, 213, 225, 0.7);">ನಿಮ್ಮ ಪ್ರವೇಶ ಪಾಸ್</td>
+                    <td colspan="2" style="padding: 10px 16px; background: rgba(237, 233, 254, 0.65); color: #4c1d95; font-size: 12px; font-weight: 700; border-bottom: 1px solid rgba(203, 213, 225, 0.7);">ನಿಮ್ಮ ಪ್ರವೇಶ ಪತ್ರದ ವಿವರ</td>
                   </tr>
                   <tr>
-                    <td style="padding: 11px 16px; font-weight: 600; color: #64748b; width: 42%; border-bottom: 1px solid rgba(226, 232, 240, 0.7); font-size: 13px; vertical-align: top;">ಎಕ್ಸ್‌ಪ್ರೆಸ್ ಎಂಟ್ರಿ ಕೋಡ್</td>
+                    <td style="padding: 11px 16px; font-weight: 600; color: #64748b; width: 42%; border-bottom: 1px solid rgba(226, 232, 240, 0.7); font-size: 13px; vertical-align: top;">ತ್ವರಿತ ಪ್ರವೇಶ ಸಂಖ್ಯೆ</td>
                     <td style="padding: 11px 16px; color: #2563eb; font-weight: 700; border-bottom: 1px solid rgba(226, 232, 240, 0.7); font-size: 15px;">${esc(entryCode)}</td>
                   </tr>
                   <tr>
@@ -418,20 +429,20 @@ function buildExhibitionVisitorEmailHtml({
                   <tr>
                     <td style="padding: 11px 16px; font-weight: 600; color: #64748b; font-size: 13px; vertical-align: top;">ಡಿಜಿಟಲ್ ಸ್ಮಾರ್ಟ್ ಪಾಸ್</td>
                     <td style="padding: 11px 16px; font-size: 13px; font-weight: 700;">
-                      <a href="${esc(passUrl)}" target="_blank" style="color: #6d4ee8; text-decoration: underline;">ಪಾಸ್ ತೆರೆಯಿರಿ</a>
+                      <a href="${esc(passUrl)}" target="_blank" style="color: #6d4ee8; text-decoration: underline;">ಇಲ್ಲಿ ತೆರೆಯಿರಿ</a>
                     </td>
                   </tr>
                 </table>
 
-                <p style="margin: 0 0 14px 0; font-size: 13.5px; color: #334155; line-height: 1.75;">ನಿಮ್ಮ ID ಕಾರ್ಡ್ ಲಗತ್ತಿಸಲಾಗಿದೆ. ಪ್ರವೇಶದ್ವಾರದಲ್ಲಿ ಅದನ್ನು ಅಥವಾ ಡಿಜಿಟಲ್ ಸ್ಮಾರ್ಟ್ ಪಾಸ್ ಅನ್ನು ತೋರಿಸಿ.</p>
+                <p style="margin: 0 0 14px 0; font-size: 13.5px; color: #334155; line-height: 1.75;">ನಿಮ್ಮ ಗುರುತಿನ ಚೀಟಿಯನ್ನು ಇದರೊಂದಿಗೆ ಲಗತ್ತಿಸಿದ್ದೇವೆ. ಪ್ರವೇಶದ್ವಾರದಲ್ಲಿ ಈ ಚೀಟಿ ಅಥವಾ ಡಿಜಿಟಲ್ ಸ್ಮಾರ್ಟ್ ಪಾಸ್ ಅನ್ನು ದಯವಿಟ್ಟು ತೋರಿಸಿ.</p>
 
                 <p style="margin: 0 0 14px 0; font-size: 13.5px; color: #334155; line-height: 1.75;">
                   <strong>ಕಾರ್ಯಕ್ರಮದ ವೇಳಾಪಟ್ಟಿ:</strong><br/>
                   <a href="${esc(scheduleUrl)}" target="_blank" style="color: #2563eb; text-decoration: underline; word-break: break-all;">${esc(scheduleUrl)}</a>
                 </p>
 
-                <p style="margin: 0 0 10px 0; font-size: 14px; color: #334155; line-height: 1.75;">ನಿಮ್ಮ ಆಗಮನವನ್ನು ಎದುರು ನೋಡುತ್ತಿದ್ದೇವೆ!</p>
-                <p style="margin: 0; font-size: 14px; color: #334155; line-height: 1.75;">ಧನ್ಯವಾದಗಳೊಂದಿಗೆ,<br/><strong>${esc(teamKn)}</strong></p>
+                <p style="margin: 0 0 10px 0; font-size: 14px; color: #334155; line-height: 1.75;">ಬನ್ನಿ, ಎಕ್ಸ್‌ಪೋದಲ್ಲಿ ಭೇಟಿಯಾಗೋಣ!</p>
+                <p style="margin: 0; font-size: 14px; color: #334155; line-height: 1.75;">ಆದರಪೂರ್ವಕ ವಂದನೆಗಳೊಂದಿಗೆ,<br/><strong>${esc(teamKn)}</strong></p>
               </div>
 
             </td>
@@ -450,6 +461,9 @@ function buildExhibitionVisitorEmailHtml({
 
               <div style="font-size: 11px; color: #64748b; line-height: 1.6;">
                 This is an automated visitor pass email. Please carry your attached ID card or Digital Smart Pass.
+              </div>
+              <div lang="kn" style="margin-top: 4px; font-family: 'Noto Sans Kannada', 'Plus Jakarta Sans', Arial, sans-serif; font-size: 11px; color: #64748b; line-height: 1.7;">
+                ಇದು ಸ್ವಯಂಚಾಲಿತವಾಗಿ ಕಳುಹಿಸಲಾದ ಇಮೇಲ್. ಬರುವಾಗ ನಿಮ್ಮ ಗುರುತಿನ ಚೀಟಿ ಅಥವಾ ಡಿಜಿಟಲ್ ಸ್ಮಾರ್ಟ್ ಪಾಸ್ ಜೊತೆಗಿರಲಿ.
               </div>
               <div style="margin-top: 8px; font-size: 11px; color: #64748b; line-height: 1;">
                 <span style="display: inline-block; vertical-align: middle; margin-right: 6px;">Powered by</span>
@@ -486,16 +500,17 @@ function buildAckTextMessage({ visitorName, eventName, dateRange, signOff }) {
 }
 
 function buildAckKannadaTextMessage({ visitorName, eventName, dateRange, signOff }) {
+  const salutation = visitorName ? `ಆತ್ಮೀಯ ${visitorName} ಅವರೇ,` : 'ಆತ್ಮೀಯ ಅತಿಥಿಗಳೇ,';
   return [
-    `ಆತ್ಮೀಯ ${visitorName || 'ಅತಿಥಿಗಳೇ'},`,
+    salutation,
     '',
-    `${dateRange} ರಂದು ನಡೆಯಲಿರುವ ${eventName} ಗಾಗಿ ನಿಮ್ಮ ID ಕಾರ್ಡ್ ಸಿದ್ಧವಾಗಿದೆ ಮತ್ತು ಈ ಇಮೇಲ್‌ನೊಂದಿಗೆ ಲಗತ್ತಿಸಲಾಗಿದೆ.`,
+    `${dateRange} ರಂದು ನಡೆಯಲಿರುವ ${eventName} ಕಾರ್ಯಕ್ರಮದ ನಿಮ್ಮ ಗುರುತಿನ ಚೀಟಿಯನ್ನು (ID ಕಾರ್ಡ್) ಸಿದ್ಧಪಡಿಸಿ ಈ ಇಮೇಲ್‌ನೊಂದಿಗೆ ಲಗತ್ತಿಸಲಾಗಿದೆ.`,
     '',
-    'ದಯವಿಟ್ಟು ಕಾರ್ಯಕ್ರಮದ ಪ್ರವೇಶ ಮತ್ತು ಸಂಬಂಧಿತ ಉದ್ದೇಶಗಳಿಗಾಗಿ ಈ ID ಕಾರ್ಡ್ ಅನ್ನು ಬಳಸಿ.',
+    'ಕಾರ್ಯಕ್ರಮದ ಪ್ರವೇಶ ಮತ್ತು ಸಂಬಂಧಿತ ಸೌಲಭ್ಯಗಳಿಗಾಗಿ ದಯವಿಟ್ಟು ಈ ID ಕಾರ್ಡ್ ಅನ್ನು ಬಳಸಿ.',
     '',
-    'ಈ ಸಂದೇಶವನ್ನು ನಿಮ್ಮ ಉಲ್ಲೇಖಕ್ಕಾಗಿ ಹಂಚಿಕೊಳ್ಳಲಾಗಿದೆ.',
+    'ನಿಮ್ಮ ಮಾಹಿತಿಗಾಗಿ ಇದನ್ನು ಕಳುಹಿಸಲಾಗಿದೆ.',
     '',
-    'ಧನ್ಯವಾದಗಳು,',
+    'ಸಾದರ ವಂದನೆಗಳೊಂದಿಗೆ,',
     signOff
   ].join('\n');
 }
@@ -1170,7 +1185,7 @@ export function mountExhibitionModule(app, { secret, sendEmail = null, getSettin
         const venueKN = getExhibitionVenueKn(venueEN, cfg);
         const scheduleUrl = (cfg.scheduleUrl && String(cfg.scheduleUrl).trim()) || `${baseUrl}/api/exhibition/public/schedule`;
         const teamEn = cfg.ackTeamEn || (/first circle/i.test(organizerName) ? 'Team First Circle' : `Team ${organizerName}`);
-        const teamKn = cfg.ackTeamKn || (/first circle/i.test(organizerName) ? 'ಫಸ್ಟ್ ಸರ್ಕಲ್ ತಂಡ' : `${organizerName} ತಂಡ`);
+        const teamKn = cfg.ackTeamKn || (/first circle/i.test(organizerName) ? 'ಫಸ್ಟ್ ಸರ್ಕಲ್ ಬಳಗ' : `${organizerName} ಬಳಗ`);
 
         const textBody = buildExhibitionAckText({
           visitorName: v.name,
@@ -1465,7 +1480,7 @@ export function mountExhibitionModule(app, { secret, sendEmail = null, getSettin
       passUrl,
       scheduleUrl,
       teamEn: cfg.ackTeamEn || (/first circle/i.test(organizerName) ? 'Team First Circle' : `Team ${organizerName}`),
-      teamKn: cfg.ackTeamKn || (/first circle/i.test(organizerName) ? 'ಫಸ್ಟ್ ಸರ್ಕಲ್ ತಂಡ' : `${organizerName} ತಂಡ`),
+      teamKn: cfg.ackTeamKn || (/first circle/i.test(organizerName) ? 'ಫಸ್ಟ್ ಸರ್ಕಲ್ ಬಳಗ' : `${organizerName} ಬಳಗ`),
       logoTextSrc: '/email_logo_text.png',
       watermarkSrc: '/email_watermark.png',
       fcLogoSrc: '/exhibition/email_fc_logo.png',
@@ -3158,7 +3173,13 @@ export function mountExhibitionModule(app, { secret, sendEmail = null, getSettin
 
     const conversionRate = totalRegistrations > 0 ? Math.round((uniqueEntries / totalRegistrations) * 1000) / 10 : 0;
 
-    const byCategory = exDb.prepare(`
+    const evRow = exDb.prepare('SELECT categories_json FROM exhibition_events WHERE id=?').get(eventId);
+    let configuredCategories = [];
+    try {
+      configuredCategories = JSON.parse(evRow?.categories_json || '[]');
+    } catch {}
+
+    const rawByCategory = exDb.prepare(`
       SELECT COALESCE(NULLIF(TRIM(category), ''), 'GENERAL') as category,
              COUNT(*) as registered,
              SUM(CASE WHEN dpdp_erased = 0 THEN 1 ELSE 0 END) as active,
@@ -3168,6 +3189,22 @@ export function mountExhibitionModule(app, { secret, sendEmail = null, getSettin
       GROUP BY COALESCE(NULLIF(TRIM(category), ''), 'GENERAL')
       ORDER BY registered DESC
     `).all(eventId);
+
+    const catMap = new Map();
+    for (const rawCat of configuredCategories) {
+      const key = String(rawCat || '').trim().toUpperCase();
+      if (!key || catMap.has(key)) continue;
+      catMap.set(key, { category: key, registered: 0, active: 0, entered: 0 });
+    }
+    for (const row of rawByCategory) {
+      const key = String(row.category || 'GENERAL').trim().toUpperCase();
+      const prev = catMap.get(key) || { category: key, registered: 0, active: 0, entered: 0 };
+      prev.registered += Number(row.registered || 0);
+      prev.active += Number(row.active || 0);
+      prev.entered += Number(row.entered || 0);
+      catMap.set(key, prev);
+    }
+    const byCategory = Array.from(catMap.values()).sort((a, b) => b.registered - a.registered || a.category.localeCompare(b.category));
 
     // Aggregate IST minute-by-minute, hourly, and daily footfall combining individual + group scans
     const rawEntries = exDb.prepare("SELECT visitor_id, scanned_at FROM exhibition_entries WHERE event_id=? AND scan_type IN ('ENTRY','RE_ENTRY') ORDER BY id ASC").all(eventId);

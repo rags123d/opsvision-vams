@@ -1523,6 +1523,68 @@ export function ExhibitionConsole({ onExitToCore }) {
               <span>Total: <strong>{(analytics.summary.preRegistrations || 0) + (analytics.summary.walkinRegistrations || 0) + (analytics.summary.assistedRegistrations || 0) + (analytics.summary.vipInviteRegistrations || 0)}</strong> (Ind. Scans: <strong>{analytics.summary.totalScans || 0}</strong>)</span>
             </div>
 
+            {/* Category Registration Status Strip */}
+            <div style={{ background: 'var(--bg-card)', padding: '14px 16px', borderRadius: '12px', border: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                <strong style={{ fontSize: '13px' }}>Registered by Category (Status)</strong>
+                <span style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>Total: {analytics.summary.totalRegistrations} registered</span>
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                {(analytics.byCategory || []).length === 0 ? (
+                  <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>No categories configured.</span>
+                ) : (
+                  (analytics.byCategory || []).map(c => {
+                    const palette = {
+                      GENERAL: { bg: '#eff6ff', border: '#bfdbfe', text: '#1d4ed8', dot: '#3b82f6' },
+                      TRADE_BUYER: { bg: '#ecfdf5', border: '#a7f3d0', text: '#047857', dot: '#10b981' },
+                      VIP: { bg: '#fffbeb', border: '#fde68a', text: '#b45309', dot: '#f59e0b' },
+                      SPEAKER: { bg: '#f5f3ff', border: '#ddd6fe', text: '#6d28d9', dot: '#8b5cf6' },
+                      MEDIA: { bg: '#fdf2f8', border: '#fbcfe8', text: '#be185d', dot: '#ec4899' },
+                      DELEGATE: { bg: '#f0fdfa', border: '#99f6e4', text: '#0f766e', dot: '#14b8a6' }
+                    }[String(c.category || '').toUpperCase()] || { bg: '#f1f5f9', border: '#cbd5e1', text: '#334155', dot: '#64748b' };
+                    const label = String(c.category || 'GENERAL')
+                      .replace(/_/g, ' ')
+                      .toLowerCase()
+                      .replace(/\b\w/g, ch => ch.toUpperCase())
+                      .replace(/\bVip\b/g, 'VIP');
+                    return (
+                      <div
+                        key={c.category}
+                        title={`${label}: ${c.registered} registered, ${c.active ?? c.registered} active, ${c.entered} entered`}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '8px',
+                          padding: '6px 12px',
+                          borderRadius: '999px',
+                          background: palette.bg,
+                          border: `1px solid ${palette.border}`,
+                          color: palette.text,
+                          fontSize: '12px',
+                          fontWeight: 600
+                        }}
+                      >
+                        <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: palette.dot, flexShrink: 0 }} />
+                        <span>{label}</span>
+                        <span style={{
+                          background: '#ffffff',
+                          color: palette.text,
+                          border: `1px solid ${palette.border}`,
+                          borderRadius: '999px',
+                          padding: '1px 8px',
+                          fontSize: '12px',
+                          fontWeight: 800,
+                          lineHeight: 1.4
+                        }}>
+                          {c.registered}
+                        </span>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
             {/* Minute-by-Minute Live Pulse & Hourly Peak Chart */}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 340px), 1fr))', gap: '18px' }}>
               <div style={{ background: 'var(--bg-card)', padding: '18px', borderRadius: '16px', border: '1px solid var(--border-color)' }}>
