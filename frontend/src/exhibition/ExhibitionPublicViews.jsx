@@ -581,7 +581,7 @@ export function ExhibitionRegisterView({ slug = 'first-circle-expo-2027', isWalk
                     onClick={() => setTermsModalOpen(true)}
                     style={{ background: 'none', border: 'none', padding: 0, color: '#0f766e', fontWeight: 700, cursor: 'pointer', textDecoration: 'underline', fontSize: '11px', fontFamily: TIMES_FONT }}
                   >
-                    ⚙️ {tx(lang, 'consentPrefsLink')} {form.consent_exhibitor ? '(Sharing: ON)' : ''}
+                    ⚙️ {tx(lang, 'consentPrefsLink')} {form.consent_exhibitor ? (lang === 'kn' ? '(ಹಂಚಿಕೆ: ON)' : '(Sharing: ON)') : ''}
                   </button>
                 </div>
               </div>

@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import QRCode from 'qrcode';
+import ExcelJS from 'exceljs';
 import crypto from 'crypto';
 import path from 'path';
 import fs from 'fs';
@@ -817,6 +818,42 @@ function initExhibitionDb() {
       created_at TEXT DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY(event_id) REFERENCES exhibition_events(id) ON DELETE CASCADE
     );
+
+    CREATE TABLE IF NOT EXISTS exhibition_cctv_api_keys (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      event_id INTEGER NOT NULL,
+      label TEXT NOT NULL,
+      key_prefix TEXT NOT NULL,
+      key_hash TEXT NOT NULL UNIQUE,
+      active INTEGER NOT NULL DEFAULT 1,
+      last_used_at TEXT,
+      created_by_user_id INTEGER,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY(event_id) REFERENCES exhibition_events(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS cctv_footfall_counts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      event_id INTEGER NOT NULL,
+      camera_id TEXT NOT NULL,
+      camera_name TEXT,
+      zone TEXT DEFAULT 'MAIN_GATE',
+      event_date TEXT NOT NULL,
+      window_start TEXT NOT NULL,
+      window_end TEXT,
+      in_count INTEGER NOT NULL DEFAULT 0,
+      out_count INTEGER NOT NULL DEFAULT 0,
+      occupancy_estimate INTEGER,
+      count_mode TEXT NOT NULL DEFAULT 'INCREMENTAL',
+      external_record_id TEXT,
+      meta_json TEXT,
+      api_key_id INTEGER,
+      recorded_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY(event_id) REFERENCES exhibition_events(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_cctv_event_date ON cctv_footfall_counts(event_id, event_date, camera_id);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_cctv_event_ext_id ON cctv_footfall_counts(event_id, external_record_id) WHERE external_record_id IS NOT NULL;
 
     CREATE TABLE IF NOT EXISTS exhibition_notifications (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -3273,6 +3310,8 @@ export function mountExhibitionModule(app, { secret, sendEmail = null, getSettin
       openGrievances: exDb.prepare("SELECT COUNT(*) c FROM dpdp_grievances WHERE event_id=? AND status!='RESOLVED'").get(eventId).c
     };
 
+    const cctvFootfall = computeCctvFootfallSummary(eventId);
+
     res.json({
       summary: {
         totalRegistrations,
@@ -3300,8 +3339,433 @@ export function mountExhibitionModule(app, { secret, sendEmail = null, getSettin
       dailyFootfall,
       sessionAttendance,
       exhibitorEngagement,
-      dpdpStats
+      dpdpStats,
+      cctvFootfall
     });
+  });
+
+  // ==================== ON-PREMISE CCTV FOOTFALL COUNTER INGEST & ANALYTICS ====================
+  function hashCctvKey(rawKey) {
+    return crypto.createHash('sha256').update(String(rawKey || '')).digest('hex');
+  }
+
+  function safeHashEqual(a, b) {
+    const ba = Buffer.from(String(a || ''), 'utf8');
+    const bb = Buffer.from(String(b || ''), 'utf8');
+    if (ba.length !== bb.length) return false;
+    return crypto.timingSafeEqual(ba, bb);
+  }
+
+  function extractCctvApiKey(req) {
+    const headerKey = String(req.headers['x-api-key'] || '').trim();
+    if (headerKey) return headerKey;
+    const authHeader = String(req.headers.authorization || '').trim();
+    if (/^Bearer\s+/i.test(authHeader)) return authHeader.replace(/^Bearer\s+/i, '').trim();
+    return '';
+  }
+
+  function cctvApiAuth(req, res, next) {
+    const rawKey = extractCctvApiKey(req);
+    if (!rawKey) {
+      return res.status(401).json({ message: 'Missing API key. Pass X-API-Key header or Authorization: Bearer <key>.' });
+    }
+
+    const incomingHash = hashCctvKey(rawKey);
+    const keyRow = exDb.prepare('SELECT id, event_id, label, active FROM exhibition_cctv_api_keys WHERE key_hash=?').get(incomingHash);
+    if (keyRow && keyRow.active === 1) {
+      exDb.prepare('UPDATE exhibition_cctv_api_keys SET last_used_at=CURRENT_TIMESTAMP WHERE id=?').run(keyRow.id);
+      req.cctvAuth = { apiKeyId: keyRow.id, eventId: keyRow.event_id, label: keyRow.label, source: 'DB_KEY' };
+      return next();
+    }
+
+    const envKey = String(process.env.CCTV_INGEST_API_KEY || '').trim();
+    if (envKey && safeHashEqual(incomingHash, hashCctvKey(envKey))) {
+      req.cctvAuth = { apiKeyId: null, eventId: null, label: 'ENV_CCTV_INGEST_API_KEY', source: 'ENV_KEY' };
+      return next();
+    }
+
+    return res.status(401).json({ message: 'Invalid or revoked CCTV API key.' });
+  }
+
+  function parseNonNegInt(val, fallback = null) {
+    if (val === undefined || val === null || val === '') return fallback;
+    const n = Number(val);
+    if (!Number.isFinite(n) || n < 0) return NaN;
+    return Math.round(n);
+  }
+
+  function normalizeCctvReading(raw, defaultEventDate) {
+    const cameraId = String(raw?.camera_id || raw?.cameraId || raw?.device_id || raw?.sensor_id || '').trim().slice(0, 80);
+    if (!cameraId) return { error: 'camera_id is required' };
+
+    const cameraName = String(raw?.camera_name || raw?.cameraName || raw?.name || cameraId).trim().slice(0, 120);
+    const zone = String(raw?.zone || raw?.gate || raw?.location || 'MAIN_GATE').trim().slice(0, 80);
+
+    const rawIn = raw?.in_count ?? raw?.inCount ?? raw?.in ?? raw?.entries ?? raw?.count ?? raw?.footfall ?? raw?.people_in;
+    const inCount = parseNonNegInt(rawIn, null);
+    if (inCount === null || Number.isNaN(inCount)) {
+      return { error: 'in_count (or in/entries/count) must be a non-negative number' };
+    }
+
+    const rawOut = raw?.out_count ?? raw?.outCount ?? raw?.out ?? raw?.exits ?? raw?.people_out;
+    const outCount = parseNonNegInt(rawOut, 0);
+    if (Number.isNaN(outCount)) {
+      return { error: 'out_count must be a non-negative number' };
+    }
+
+    const rawOcc = raw?.occupancy_estimate ?? raw?.occupancyEstimate ?? raw?.occupancy ?? raw?.inside;
+    const occupancyEstimate = parseNonNegInt(rawOcc, null);
+    if (occupancyEstimate !== null && Number.isNaN(occupancyEstimate)) {
+      return { error: 'occupancy_estimate must be a non-negative number' };
+    }
+
+    const rawMode = String(raw?.count_mode || raw?.countMode || raw?.mode || 'INCREMENTAL').trim().toUpperCase();
+    const countMode = rawMode === 'CUMULATIVE' ? 'CUMULATIVE' : 'INCREMENTAL';
+
+    let windowStart = String(raw?.window_start || raw?.windowStart || raw?.timestamp || raw?.recorded_at || '').trim();
+    if (!windowStart) windowStart = new Date().toISOString();
+    else {
+      const parsedDt = new Date(windowStart);
+      if (isNaN(parsedDt.getTime())) return { error: `Invalid window_start/timestamp: "${windowStart}"` };
+      windowStart = parsedDt.toISOString();
+    }
+
+    let windowEnd = raw?.window_end || raw?.windowEnd || null;
+    if (windowEnd) {
+      const parsedEnd = new Date(String(windowEnd).trim());
+      if (isNaN(parsedEnd.getTime())) return { error: `Invalid window_end: "${windowEnd}"` };
+      windowEnd = parsedEnd.toISOString();
+    }
+
+    const buckets = toIstBuckets(windowStart);
+    const rawEventDate = String(raw?.event_date || raw?.eventDate || '').trim();
+    const eventDate = /^\d{4}-\d{2}-\d{2}$/.test(rawEventDate) ? rawEventDate : (buckets?.day || defaultEventDate);
+
+    const extIdRaw = raw?.external_record_id ?? raw?.externalRecordId ?? raw?.record_id ?? raw?.idempotency_key;
+    const externalRecordId = extIdRaw != null && String(extIdRaw).trim() !== '' ? String(extIdRaw).trim().slice(0, 120) : null;
+    const metaJson = raw?.meta && typeof raw.meta === 'object' ? JSON.stringify(raw.meta).slice(0, 2000) : null;
+
+    return {
+      cameraId,
+      cameraName,
+      zone,
+      eventDate,
+      windowStart,
+      windowEnd,
+      inCount,
+      outCount,
+      occupancyEstimate,
+      countMode,
+      externalRecordId,
+      metaJson
+    };
+  }
+
+  function computeCctvFootfallSummary(eventId) {
+    const rows = exDb.prepare(`
+      SELECT id, camera_id, camera_name, zone, event_date, window_start, window_end,
+             in_count, out_count, occupancy_estimate, count_mode, external_record_id, recorded_at
+      FROM cctv_footfall_counts
+      WHERE event_id=?
+      ORDER BY window_start ASC, id ASC
+    `).all(eventId);
+
+    const verifiedQrFootfall =
+      exDb.prepare("SELECT COUNT(*) c FROM exhibition_entries WHERE event_id=? AND scan_type IN ('ENTRY','RE_ENTRY')").get(eventId).c +
+      exDb.prepare('SELECT COALESCE(SUM(used_slots),0) c FROM exhibition_group_passes WHERE event_id=?').get(eventId).c;
+
+    if (rows.length === 0) {
+      return {
+        totals: {
+          totalIn: 0,
+          totalOut: 0,
+          estimatedInside: 0,
+          cameraCount: 0,
+          readingCount: 0,
+          latestReadingAt: null,
+          verifiedQrFootfall,
+          varianceVsQr: 0 - verifiedQrFootfall
+        },
+        byCamera: [],
+        hourly: [],
+        daily: [],
+        recentLogs: []
+      };
+    }
+
+    // Group by camera + event_date so CUMULATIVE counters take MAX per day instead of double-counting
+    const camDayMap = new Map();
+    const camMetaMap = new Map();
+    const hourMap = new Map();
+    const dayMap = new Map();
+
+    for (const r of rows) {
+      const cdKey = `${r.camera_id}__${r.event_date}`;
+      if (!camDayMap.has(cdKey)) {
+        camDayMap.set(cdKey, {
+          camera_id: r.camera_id,
+          event_date: r.event_date,
+          mode: r.count_mode,
+          incIn: 0,
+          incOut: 0,
+          cumIn: 0,
+          cumOut: 0,
+          prevCumIn: 0,
+          prevCumOut: 0
+        });
+      }
+      const cd = camDayMap.get(cdKey);
+      const b = toIstBuckets(r.window_start) || toIstBuckets(r.recorded_at);
+      const hourSlot = b?.hour || 'Unknown';
+
+      let deltaIn = 0;
+      let deltaOut = 0;
+      if (r.count_mode === 'CUMULATIVE') {
+        cd.mode = 'CUMULATIVE';
+        deltaIn = Math.max(0, r.in_count - cd.prevCumIn);
+        deltaOut = Math.max(0, r.out_count - cd.prevCumOut);
+        cd.prevCumIn = Math.max(cd.prevCumIn, r.in_count);
+        cd.prevCumOut = Math.max(cd.prevCumOut, r.out_count);
+        cd.cumIn = Math.max(cd.cumIn, r.in_count);
+        cd.cumOut = Math.max(cd.cumOut, r.out_count);
+      } else {
+        deltaIn = r.in_count;
+        deltaOut = r.out_count;
+        cd.incIn += r.in_count;
+        cd.incOut += r.out_count;
+      }
+
+      if (!hourMap.has(hourSlot)) hourMap.set(hourSlot, { hour_slot: hourSlot, in_count: 0, out_count: 0 });
+      const hm = hourMap.get(hourSlot);
+      hm.in_count += deltaIn;
+      hm.out_count += deltaOut;
+
+      if (!dayMap.has(r.event_date)) dayMap.set(r.event_date, { event_date: r.event_date, in_count: 0, out_count: 0 });
+      const dm = dayMap.get(r.event_date);
+      dm.in_count += deltaIn;
+      dm.out_count += deltaOut;
+
+      if (!camMetaMap.has(r.camera_id)) {
+        camMetaMap.set(r.camera_id, {
+          camera_id: r.camera_id,
+          camera_name: r.camera_name || r.camera_id,
+          zone: r.zone || 'MAIN_GATE',
+          count_mode: r.count_mode,
+          latest_occupancy: r.occupancy_estimate,
+          last_seen_at: r.window_start || r.recorded_at,
+          readings: 0,
+          total_in: 0,
+          total_out: 0
+        });
+      }
+      const cm = camMetaMap.get(r.camera_id);
+      cm.camera_name = r.camera_name || cm.camera_name;
+      cm.zone = r.zone || cm.zone;
+      cm.count_mode = r.count_mode;
+      if (r.occupancy_estimate !== null && r.occupancy_estimate !== undefined) {
+        cm.latest_occupancy = r.occupancy_estimate;
+      }
+      cm.last_seen_at = r.window_start || r.recorded_at;
+      cm.readings += 1;
+    }
+
+    let totalIn = 0;
+    let totalOut = 0;
+    for (const cd of camDayMap.values()) {
+      const effIn = cd.mode === 'CUMULATIVE' ? Math.max(cd.cumIn, cd.incIn) : cd.incIn;
+      const effOut = cd.mode === 'CUMULATIVE' ? Math.max(cd.cumOut, cd.incOut) : cd.incOut;
+      totalIn += effIn;
+      totalOut += effOut;
+      const cm = camMetaMap.get(cd.camera_id);
+      if (cm) {
+        cm.total_in += effIn;
+        cm.total_out += effOut;
+      }
+    }
+
+    const byCamera = Array.from(camMetaMap.values()).sort((a, b) => b.total_in - a.total_in);
+    const hasExplicitOccupancy = byCamera.some(c => c.latest_occupancy !== null && c.latest_occupancy !== undefined);
+    const estimatedInside = hasExplicitOccupancy
+      ? byCamera.reduce((acc, c) => acc + (c.latest_occupancy ?? Math.max(0, c.total_in - c.total_out)), 0)
+      : Math.max(0, totalIn - totalOut);
+
+    const hourly = Array.from(hourMap.values()).sort((a, b) => a.hour_slot.localeCompare(b.hour_slot));
+    const daily = Array.from(dayMap.values()).sort((a, b) => a.event_date.localeCompare(b.event_date));
+    const latestRow = rows[rows.length - 1];
+    const recentLogs = rows.slice(-40).reverse();
+
+    return {
+      totals: {
+        totalIn,
+        totalOut,
+        estimatedInside,
+        cameraCount: byCamera.length,
+        readingCount: rows.length,
+        latestReadingAt: latestRow?.window_start || latestRow?.recorded_at || null,
+        verifiedQrFootfall,
+        varianceVsQr: totalIn - verifiedQrFootfall
+      },
+      byCamera,
+      hourly,
+      daily,
+      recentLogs
+    };
+  }
+
+  // Machine-to-machine ingest endpoint for on-premise CCTV footfall counter
+  router.post('/cctv/footfall', cctvApiAuth, (req, res) => {
+    try {
+      const body = req.body || {};
+      let event = null;
+      if (req.cctvAuth.eventId) {
+        event = exDb.prepare('SELECT id, slug, name FROM exhibition_events WHERE id=?').get(req.cctvAuth.eventId);
+      } else {
+        const slugOrId = body.event_slug || body.eventSlug || body.event_id || body.eventId;
+        if (slugOrId) {
+          event = Number.isInteger(Number(slugOrId))
+            ? exDb.prepare('SELECT id, slug, name FROM exhibition_events WHERE id=?').get(Number(slugOrId))
+            : findEventBySlugOrAlias(slugOrId);
+        } else {
+          event = exDb.prepare("SELECT id, slug, name FROM exhibition_events WHERE status='ACTIVE' ORDER BY id DESC LIMIT 1").get();
+        }
+      }
+      if (!event) return res.status(404).json({ message: 'Target exhibition event not found.' });
+
+      const rawList = Array.isArray(body.readings) ? body.readings : (Array.isArray(body) ? body : [body]);
+      if (rawList.length === 0) return res.status(400).json({ message: 'At least one CCTV footfall reading is required.' });
+      if (rawList.length > 500) return res.status(400).json({ message: 'Maximum 500 readings per request.' });
+
+      const defaultEventDate = toIstBuckets(new Date().toISOString())?.day || new Date().toISOString().slice(0, 10);
+      const ins = exDb.prepare(`
+        INSERT OR IGNORE INTO cctv_footfall_counts (
+          event_id, camera_id, camera_name, zone, event_date,
+          window_start, window_end, in_count, out_count, occupancy_estimate,
+          count_mode, external_record_id, meta_json, api_key_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+
+      let inserted = 0;
+      let duplicates = 0;
+      const errors = [];
+
+      exDb.exec('BEGIN');
+      try {
+        for (let i = 0; i < rawList.length; i++) {
+          const parsed = normalizeCctvReading(rawList[i], defaultEventDate);
+          if (parsed.error) {
+            errors.push({ index: i, message: parsed.error });
+            continue;
+          }
+          const r = ins.run(
+            event.id,
+            parsed.cameraId,
+            parsed.cameraName,
+            parsed.zone,
+            parsed.eventDate,
+            parsed.windowStart,
+            parsed.windowEnd,
+            parsed.inCount,
+            parsed.outCount,
+            parsed.occupancyEstimate,
+            parsed.countMode,
+            parsed.externalRecordId,
+            parsed.metaJson,
+            req.cctvAuth.apiKeyId
+          );
+          if (Number(r.changes) > 0) inserted += 1;
+          else duplicates += 1;
+        }
+        exDb.exec('COMMIT');
+      } catch (err) {
+        exDb.exec('ROLLBACK');
+        throw err;
+      }
+
+      if (inserted === 0 && errors.length > 0 && duplicates === 0) {
+        return res.status(400).json({ ok: false, inserted, duplicates, errors });
+      }
+
+      res.status(inserted > 0 ? 201 : 200).json({
+        ok: true,
+        eventId: event.id,
+        eventSlug: event.slug,
+        inserted,
+        duplicates,
+        errors
+      });
+    } catch (err) {
+      res.status(500).json({ message: err.message || 'Failed to record CCTV footfall counts' });
+    }
+  });
+
+  // Admin CCTV summary, export & API key management
+  router.get('/admin/cctv/:eventId/summary', exAuth('FIRST_CIRCLE_ADMIN'), (req, res) => {
+    const eventId = Number(req.params.eventId);
+    if (!req.exUser.isCoreAdmin && req.exUser.event_id !== eventId) return res.status(403).json({ message: 'Forbidden' });
+    res.json(computeCctvFootfallSummary(eventId));
+  });
+
+  router.get('/admin/cctv/:eventId/export', exAuth('FIRST_CIRCLE_ADMIN'), (req, res) => {
+    const eventId = Number(req.params.eventId);
+    if (!req.exUser.isCoreAdmin && req.exUser.event_id !== eventId) return res.status(403).json({ message: 'Forbidden' });
+    const rows = exDb.prepare('SELECT * FROM cctv_footfall_counts WHERE event_id=? ORDER BY window_start ASC, id ASC').all(eventId);
+    const header = ['Event Date', 'Window Start', 'Window End', 'Camera ID', 'Camera Name', 'Zone', 'Count Mode', 'IN Count', 'OUT Count', 'Occupancy Est', 'External Record ID', 'Recorded At'];
+    const lines = [header.join(',')];
+    for (const r of rows) {
+      lines.push([r.event_date, r.window_start, r.window_end, r.camera_id, r.camera_name, r.zone, r.count_mode, r.in_count, r.out_count, r.occupancy_estimate, r.external_record_id, r.recorded_at].map(csvEscape).join(','));
+    }
+    res.setHeader('Content-Type', 'text/csv');
+    res.setHeader('Content-Disposition', `attachment; filename="cctv-footfall-event-${eventId}.csv"`);
+    res.send(lines.join('\n'));
+  });
+
+  router.get('/admin/cctv/:eventId/keys', exAuth('FIRST_CIRCLE_ADMIN'), (req, res) => {
+    const eventId = Number(req.params.eventId);
+    if (!req.exUser.isCoreAdmin && req.exUser.event_id !== eventId) return res.status(403).json({ message: 'Forbidden' });
+    const keys = exDb.prepare(`
+      SELECT id, event_id, label, key_prefix, active, last_used_at, created_at
+      FROM exhibition_cctv_api_keys
+      WHERE event_id=?
+      ORDER BY id DESC
+    `).all(eventId);
+    res.json(keys);
+  });
+
+  router.post('/admin/cctv/:eventId/keys', exAuth('FIRST_CIRCLE_ADMIN'), (req, res) => {
+    const eventId = Number(req.params.eventId);
+    if (!req.exUser.isCoreAdmin && req.exUser.event_id !== eventId) return res.status(403).json({ message: 'Forbidden' });
+    const ev = exDb.prepare('SELECT id, slug FROM exhibition_events WHERE id=?').get(eventId);
+    if (!ev) return res.status(404).json({ message: 'Event not found' });
+
+    const label = String(req.body?.label || 'On-Premise CCTV Counter').trim().slice(0, 80);
+    const rawKey = `swg_cctv_${crypto.randomBytes(18).toString('hex')}`;
+    const keyPrefix = rawKey.slice(0, 16) + '...';
+    const keyHash = hashCctvKey(rawKey);
+
+    const ins = exDb.prepare(`
+      INSERT INTO exhibition_cctv_api_keys (event_id, label, key_prefix, key_hash, active, created_by_user_id)
+      VALUES (?, ?, ?, ?, 1, ?)
+    `).run(eventId, label, keyPrefix, keyHash, req.exUser.id);
+    exAudit(eventId, req.exUser.id, req.exUser.role, 'CCTV_API_KEY_CREATED', 'CCTV_KEY', Number(ins.lastInsertRowid), `Created CCTV API key "${label}" (${keyPrefix})`);
+
+    res.status(201).json({
+      id: Number(ins.lastInsertRowid),
+      event_id: eventId,
+      label,
+      key_prefix: keyPrefix,
+      apiKey: rawKey,
+      message: 'API key generated. Copy it now — it will not be shown again.'
+    });
+  });
+
+  router.delete('/admin/cctv/keys/:keyId', exAuth('FIRST_CIRCLE_ADMIN'), (req, res) => {
+    const keyId = Number(req.params.keyId);
+    const row = exDb.prepare('SELECT id, event_id, label, key_prefix FROM exhibition_cctv_api_keys WHERE id=?').get(keyId);
+    if (!row) return res.status(404).json({ message: 'API key not found' });
+    if (!req.exUser.isCoreAdmin && req.exUser.event_id !== row.event_id) return res.status(403).json({ message: 'Forbidden' });
+    exDb.prepare('UPDATE exhibition_cctv_api_keys SET active=0 WHERE id=?').run(keyId);
+    exAudit(row.event_id, req.exUser.id, req.exUser.role, 'CCTV_API_KEY_REVOKED', 'CCTV_KEY', keyId, `Revoked CCTV API key "${row.label}" (${row.key_prefix})`);
+    res.json({ ok: true, message: `API key "${row.label}" revoked.` });
   });
 
   // ==================== MULTI-SOURCE FOOTFALL RECONCILIATION (QR + DFMD + CCTV + WI-FI) ====================
@@ -3358,21 +3822,629 @@ export function mountExhibitionModule(app, { secret, sendEmail = null, getSettin
     res.send(lines.join('\n'));
   });
 
+  // ==================== BULK EXCEL / CSV VISITOR REGISTRATION ====================
+  // NOTE: Registered before /admin/visitors/:eventId so "bulk-template" is not captured as :eventId
+  function excelCellToString(cellVal) {
+    if (cellVal == null) return '';
+    if (typeof cellVal === 'string') return cellVal.trim();
+    if (typeof cellVal === 'number') {
+      if (!Number.isFinite(cellVal)) return '';
+      return Number.isInteger(cellVal) ? String(cellVal) : String(cellVal).trim();
+    }
+    if (typeof cellVal === 'boolean') return cellVal ? 'YES' : 'NO';
+    if (cellVal instanceof Date) return cellVal.toISOString();
+    if (typeof cellVal === 'object') {
+      if (Array.isArray(cellVal.richText)) return cellVal.richText.map(p => p?.text || '').join('').trim();
+      if (cellVal.result !== undefined) return excelCellToString(cellVal.result);
+      if (cellVal.text !== undefined) return excelCellToString(cellVal.text);
+      if (cellVal.hyperlink && typeof cellVal.hyperlink === 'string') return cellVal.hyperlink.replace(/^mailto:/i, '').trim();
+    }
+    return String(cellVal).trim();
+  }
+
+  function parseCsvLines(text) {
+    const clean = String(text || '').replace(/^\uFEFF/, '');
+    const rows = [];
+    let row = [];
+    let cur = '';
+    let inQuotes = false;
+    for (let i = 0; i < clean.length; i++) {
+      const ch = clean[i];
+      if (inQuotes) {
+        if (ch === '"') {
+          if (clean[i + 1] === '"') { cur += '"'; i++; }
+          else inQuotes = false;
+        } else {
+          cur += ch;
+        }
+      } else if (ch === '"') {
+        inQuotes = true;
+      } else if (ch === ',') {
+        row.push(cur.trim());
+        cur = '';
+      } else if (ch === '\r') {
+        if (clean[i + 1] === '\n') i++;
+        row.push(cur.trim());
+        if (row.some(c => c !== '')) rows.push(row);
+        row = [];
+        cur = '';
+      } else if (ch === '\n') {
+        row.push(cur.trim());
+        if (row.some(c => c !== '')) rows.push(row);
+        row = [];
+        cur = '';
+      } else {
+        cur += ch;
+      }
+    }
+    row.push(cur.trim());
+    if (row.some(c => c !== '')) rows.push(row);
+    return rows;
+  }
+
+  function mapBulkHeaderKey(rawHeader) {
+    const norm = String(rawHeader || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (['name', 'fullname', 'visitorname', 'attendeename', 'guestname', 'delegatename', 'personname'].includes(norm)) return 'name';
+    if (['mobile', 'mobilenumber', 'mobileno', 'phone', 'phonenumber', 'phoneno', 'contact', 'contactnumber', 'contactno', 'whatsapp', 'whatsappno', 'whatsappnumber', 'cell', 'tel'].includes(norm)) return 'mobile';
+    if (['email', 'emailaddress', 'emailid', 'mail', 'mailid', 'officialemail'].includes(norm)) return 'email';
+    if (['company', 'companyname', 'organization', 'organisation', 'org', 'orgname', 'business', 'businessname', 'firm', 'institution', 'department'].includes(norm)) return 'company';
+    if (['designation', 'title', 'jobtitle', 'role', 'position', 'occupation'].includes(norm)) return 'designation';
+    if (['district', 'dist', 'city'].includes(norm)) return 'district';
+    if (['taluk', 'taluka', 'block', 'tehsil', 'area', 'town'].includes(norm)) return 'taluk';
+    if (['category', 'passtype', 'visitortype', 'type', 'passcategory', 'attendancetype'].includes(norm)) return 'category';
+    if (['consentexhibitor', 'exhibitorsharing', 'leadsharing', 'stallsharing', 'exhibitoroptin', 'exhibitorconsent', 'stallleadshare'].includes(norm)) return 'consent_exhibitor';
+    if (['consentupdates', 'expoupdates', 'futureupdates', 'updates', 'updatesoptin', 'updatesconsent', 'marketingupdates'].includes(norm)) return 'consent_updates';
+    return null;
+  }
+
+  function parseOptionalBool(rawVal, fallback) {
+    const s = String(rawVal ?? '').trim().toLowerCase();
+    if (!s) return Boolean(fallback);
+    if (['false', 'no', 'n', '0', 'off', 'unchecked', 'decline', 'declined'].includes(s)) return false;
+    if (['true', 'yes', 'y', '1', 'on', 'checked', 'agree', 'agreed', 'optin', 'opt-in'].includes(s)) return true;
+    return Boolean(fallback);
+  }
+
+  function normalizeBulkCategory(rawCat, allowedCats, fallbackCat) {
+    const raw = String(rawCat || '').trim();
+    if (!raw) return { category: fallbackCat };
+    const token = raw.toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_|_$/g, '');
+    if (allowedCats.includes(token)) return { category: token };
+    const aliases = {
+      VISITOR: 'GENERAL',
+      PUBLIC: 'GENERAL',
+      GEN: 'GENERAL',
+      TRADE: 'TRADE_BUYER',
+      BUYER: 'TRADE_BUYER',
+      TRADEBUYER: 'TRADE_BUYER',
+      PRESS: 'MEDIA',
+      JOURNALIST: 'MEDIA',
+      GUEST: 'VIP',
+      KEYNOTE: 'SPEAKER'
+    };
+    const mapped = aliases[token];
+    if (mapped && allowedCats.includes(mapped)) return { category: mapped };
+    return { error: `Invalid category "${raw}". Allowed: ${allowedCats.join(', ')}` };
+  }
+
+  async function parseAndValidateBulkVisitors({
+    event,
+    fileName = 'visitors.xlsx',
+    fileBase64,
+    defaultCategory = 'GENERAL',
+    defaultConsentExhibitor = false,
+    defaultConsentUpdates = false
+  }) {
+    if (!fileBase64 || typeof fileBase64 !== 'string') {
+      throw new Error('Please upload an .xlsx or .csv file.');
+    }
+    const base64Body = fileBase64.includes(',') ? fileBase64.split(',').pop() : fileBase64;
+    const buffer = Buffer.from(base64Body, 'base64');
+    if (!buffer.length) throw new Error('Uploaded file is empty.');
+    if (buffer.length > 4 * 1024 * 1024) throw new Error('File exceeds 4 MB limit.');
+
+    const lowerName = String(fileName || '').toLowerCase();
+    const isCsv = lowerName.endsWith('.csv') || (!lowerName.endsWith('.xlsx') && buffer.slice(0, 2).toString('utf8') !== 'PK');
+
+    let rawRows = [];
+    if (isCsv) {
+      rawRows = parseCsvLines(buffer.toString('utf8'));
+    } else {
+      const workbook = new ExcelJS.Workbook();
+      await workbook.xlsx.load(buffer);
+      const sheet = workbook.worksheets.find(ws => !String(ws.name || '').toLowerCase().includes('instruction')) || workbook.worksheets[0];
+      if (!sheet) throw new Error('No worksheet found in the Excel file.');
+      sheet.eachRow({ includeEmpty: false }, (row) => {
+        const vals = [];
+        for (let c = 1; c <= Math.max(row.cellCount, 12); c++) {
+          vals.push(excelCellToString(row.getCell(c).value));
+        }
+        if (vals.some(v => v !== '')) rawRows.push(vals);
+      });
+    }
+
+    if (rawRows.length < 2) {
+      throw new Error('Sheet must contain a header row and at least one visitor row.');
+    }
+
+    // Detect header row within first 5 rows in case the sheet has a title row above headers
+    let headerIdx = -1;
+    let colMap = {};
+    for (let i = 0; i < Math.min(rawRows.length, 5); i++) {
+      const candidate = {};
+      rawRows[i].forEach((cell, colIdx) => {
+        const key = mapBulkHeaderKey(cell);
+        if (key && candidate[key] === undefined) candidate[key] = colIdx;
+      });
+      if (candidate.name !== undefined && candidate.mobile !== undefined) {
+        headerIdx = i;
+        colMap = candidate;
+        break;
+      }
+    }
+    if (headerIdx === -1) {
+      throw new Error('Could not find required columns "Name" and "Mobile" in the header row. Download the template for the expected format.');
+    }
+
+    const allowedCats = (() => {
+      try {
+        const parsed = JSON.parse(event.categories_json || '[]');
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed.map(c => String(c).toUpperCase());
+      } catch {}
+      return ['GENERAL', 'FARMER', 'TRADE_BUYER', 'VIP', 'SPEAKER', 'MEDIA', 'DELEGATE'];
+    })();
+    const fallbackCat = allowedCats.includes(String(defaultCategory || '').toUpperCase())
+      ? String(defaultCategory).toUpperCase()
+      : 'GENERAL';
+
+    // Load existing non-erased HMACs in one query for fast duplicate detection
+    const existingMobileHmacs = new Set();
+    const existingEmailHmacs = new Set();
+    const existingRows = exDb.prepare('SELECT mobile_hmac, email_hmac FROM exhibition_visitors WHERE event_id=? AND dpdp_erased=0').all(event.id);
+    for (const r of existingRows) {
+      if (r.mobile_hmac) existingMobileHmacs.add(r.mobile_hmac);
+      if (r.email_hmac) existingEmailHmacs.add(r.email_hmac);
+    }
+
+    const seenFileMobiles = new Set();
+    const seenFileEmails = new Set();
+    const validatedRows = [];
+    const MAX_ROWS = 5000;
+    const dataRows = rawRows.slice(headerIdx + 1);
+    if (dataRows.length > MAX_ROWS) {
+      throw new Error(`Too many rows (${dataRows.length}). Maximum supported per upload is ${MAX_ROWS}.`);
+    }
+
+    for (let i = 0; i < dataRows.length; i++) {
+      const cells = dataRows[i];
+      const getVal = (key) => (colMap[key] !== undefined ? String(cells[colMap[key]] ?? '').trim() : '');
+      const rowNum = headerIdx + 2 + i;
+
+      const rawName = getVal('name');
+      const rawMobile = getVal('mobile');
+      const rawEmail = getVal('email');
+      const rawCompany = getVal('company');
+      const rawDesignation = getVal('designation');
+      const rawDistrict = getVal('district');
+      const rawTaluk = getVal('taluk');
+      const rawCategory = getVal('category');
+      const rawConsentEx = getVal('consent_exhibitor');
+      const rawConsentUp = getVal('consent_updates');
+
+      if (!rawName && !rawMobile && !rawEmail && !rawCompany) continue; // skip blank trailing rows
+
+      const item = {
+        rowNum,
+        name: rawName,
+        mobile: rawMobile,
+        email: rawEmail,
+        company: rawCompany.slice(0, 120),
+        designation: rawDesignation.slice(0, 120),
+        district: rawDistrict.slice(0, 80),
+        taluk: rawTaluk.slice(0, 80),
+        category: fallbackCat,
+        consent_exhibitor: parseOptionalBool(rawConsentEx, defaultConsentExhibitor),
+        consent_updates: parseOptionalBool(rawConsentUp, defaultConsentUpdates),
+        status: 'READY',
+        message: 'Ready to import'
+      };
+
+      const errors = [];
+      if (!rawName) errors.push('Name is required');
+      else if (rawName.length > 35) errors.push('Name exceeds 35 characters');
+
+      const mobCheck = normalizeAndValidateIndianMobile(rawMobile, { required: true });
+      if (mobCheck.error) errors.push(mobCheck.error);
+      else item.mobile = mobCheck.mobile;
+
+      const emailCheck = normalizeAndValidateEmail(rawEmail);
+      if (emailCheck.error) errors.push(emailCheck.error);
+      else item.email = emailCheck.email;
+
+      const catCheck = normalizeBulkCategory(rawCategory, allowedCats, fallbackCat);
+      if (catCheck.error) errors.push(catCheck.error);
+      else item.category = catCheck.category;
+
+      if (errors.length > 0) {
+        item.status = 'ERROR';
+        item.message = errors.join('; ');
+        validatedRows.push(item);
+        continue;
+      }
+
+      const mHmac = hmacPII(item.mobile);
+      const eHmac = item.email ? hmacPII(item.email) : null;
+      item._mobileHmac = mHmac;
+      item._emailHmac = eHmac;
+
+      if (existingMobileHmacs.has(mHmac)) {
+        item.status = 'DUPLICATE_DB';
+        item.message = 'Mobile already registered in this event';
+      } else if (eHmac && existingEmailHmacs.has(eHmac)) {
+        item.status = 'DUPLICATE_DB';
+        item.message = 'Email already registered in this event';
+      } else if (seenFileMobiles.has(mHmac)) {
+        item.status = 'DUPLICATE_IN_FILE';
+        item.message = 'Duplicate mobile within uploaded file';
+      } else if (eHmac && seenFileEmails.has(eHmac)) {
+        item.status = 'DUPLICATE_IN_FILE';
+        item.message = 'Duplicate email within uploaded file';
+      } else {
+        seenFileMobiles.add(mHmac);
+        if (eHmac) seenFileEmails.add(eHmac);
+      }
+
+      validatedRows.push(item);
+    }
+
+    const summary = {
+      total: validatedRows.length,
+      ready: validatedRows.filter(r => r.status === 'READY').length,
+      duplicateDb: validatedRows.filter(r => r.status === 'DUPLICATE_DB').length,
+      duplicateFile: validatedRows.filter(r => r.status === 'DUPLICATE_IN_FILE').length,
+      errors: validatedRows.filter(r => r.status === 'ERROR').length
+    };
+    const detectedColumns = Object.keys(colMap);
+    return { rows: validatedRows, summary, detectedColumns, allowedCategories: allowedCats };
+  }
+
+  router.get('/admin/visitors/bulk-template', exAuth('FIRST_CIRCLE_ADMIN'), async (req, res) => {
+    try {
+      const workbook = new ExcelJS.Workbook();
+      workbook.creator = 'Swagatham Suite';
+      const ws = workbook.addWorksheet('Visitors', { views: [{ state: 'frozen', ySplit: 1 }] });
+
+      ws.columns = [
+        { header: 'Name *', key: 'name', width: 26 },
+        { header: 'Mobile *', key: 'mobile', width: 16 },
+        { header: 'Email', key: 'email', width: 28 },
+        { header: 'Company', key: 'company', width: 26 },
+        { header: 'Designation', key: 'designation', width: 20 },
+        { header: 'District', key: 'district', width: 18 },
+        { header: 'Taluk', key: 'taluk', width: 18 },
+        { header: 'Category', key: 'category', width: 16 },
+        { header: 'Consent Exhibitor', key: 'consent_exhibitor', width: 18 },
+        { header: 'Consent Updates', key: 'consent_updates', width: 16 }
+      ];
+
+      const headerRow = ws.getRow(1);
+      headerRow.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 11 };
+      headerRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E293B' } };
+      headerRow.alignment = { vertical: 'middle', horizontal: 'center' };
+      headerRow.height = 24;
+
+      ws.addRow({
+        name: 'Ramesh Gowda',
+        mobile: '9876543210',
+        email: 'ramesh@example.com',
+        company: 'Green Agro Farms',
+        designation: 'Managing Director',
+        district: 'Mysuru',
+        taluk: 'Hunsur',
+        category: 'FARMER',
+        consent_exhibitor: 'YES',
+        consent_updates: 'YES'
+      });
+      ws.addRow({
+        name: 'Priya Nair',
+        mobile: '9123456789',
+        email: '',
+        company: 'Kisan Trade Hub',
+        designation: 'Procurement Lead',
+        district: 'Bengaluru Urban',
+        taluk: 'Yelahanka',
+        category: 'TRADE_BUYER',
+        consent_exhibitor: 'YES',
+        consent_updates: 'NO'
+      });
+
+      // Keep Mobile column formatted as text so Excel preserves leading digits / avoids scientific notation
+      ws.getColumn('mobile').numFmt = '@';
+
+      for (let r = 2; r <= 500; r++) {
+        ws.getCell(`H${r}`).dataValidation = {
+          type: 'list',
+          allowBlank: true,
+          formulae: ['"GENERAL,FARMER,TRADE_BUYER,VIP,SPEAKER,MEDIA,DELEGATE"']
+        };
+        ws.getCell(`I${r}`).dataValidation = { type: 'list', allowBlank: true, formulae: ['"YES,NO"'] };
+        ws.getCell(`J${r}`).dataValidation = { type: 'list', allowBlank: true, formulae: ['"YES,NO"'] };
+      }
+
+      const info = workbook.addWorksheet('Instructions');
+      info.columns = [
+        { header: 'Column', key: 'col', width: 22 },
+        { header: 'Required', key: 'req', width: 12 },
+        { header: 'Notes', key: 'notes', width: 70 }
+      ];
+      info.getRow(1).font = { bold: true };
+      info.addRows([
+        { col: 'Name *', req: 'Yes', notes: 'Full visitor name (max 35 characters). Delete sample rows before uploading.' },
+        { col: 'Mobile *', req: 'Yes', notes: '10-digit Indian mobile number (starting 6-9). +91 / 0 prefix is automatically cleaned.' },
+        { col: 'Email', req: 'No', notes: 'Optional valid email address. Duplicate emails within the same event are skipped.' },
+        { col: 'Company', req: 'No', notes: 'Company / organization / institution name (up to 120 chars).' },
+        { col: 'Designation', req: 'No', notes: 'Role / title / occupation (up to 120 chars).' },
+        { col: 'District / Taluk', req: 'No', notes: 'Karnataka district and taluk (or city / area).' },
+        { col: 'Category', req: 'No', notes: 'GENERAL, FARMER, TRADE_BUYER, VIP, SPEAKER, MEDIA, or DELEGATE. Uses UI default if blank.' },
+        { col: 'Consent Exhibitor', req: 'No', notes: 'YES or NO (optional DPDP exhibitor stall lead sharing). Uses UI toggle default if blank.' },
+        { col: 'Consent Updates', req: 'No', notes: 'YES or NO (optional DPDP future expo updates). Uses UI toggle default if blank.' }
+      ]);
+
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', 'attachment; filename="swagatham-bulk-visitors-template.xlsx"');
+      await workbook.xlsx.write(res);
+      res.end();
+    } catch (err) {
+      res.status(500).json({ message: err.message || 'Failed to generate Excel template' });
+    }
+  });
+
+  router.post('/admin/visitors/bulk-preview', exAuth('FIRST_CIRCLE_ADMIN'), async (req, res) => {
+    try {
+      const targetEventId = req.exUser.isCoreAdmin ? Number(req.body?.eventId) : (req.exUser.event_id || Number(req.body?.eventId));
+      const ev = targetEventId
+        ? exDb.prepare('SELECT * FROM exhibition_events WHERE id=?').get(targetEventId)
+        : exDb.prepare("SELECT * FROM exhibition_events WHERE status='ACTIVE' ORDER BY id DESC LIMIT 1").get();
+      if (!ev) return res.status(404).json({ message: 'Exhibition event not found' });
+      if (!req.exUser.isCoreAdmin && req.exUser.event_id !== ev.id) return res.status(403).json({ message: 'Forbidden' });
+
+      const parsed = await parseAndValidateBulkVisitors({
+        event: ev,
+        fileName: req.body?.fileName,
+        fileBase64: req.body?.fileBase64,
+        defaultCategory: req.body?.defaultCategory || 'GENERAL',
+        defaultConsentExhibitor: req.body?.defaultConsentExhibitor === true,
+        defaultConsentUpdates: req.body?.defaultConsentUpdates === true
+      });
+
+      const sanitizedRows = parsed.rows.map(({ _mobileHmac, _emailHmac, ...rest }) => rest);
+      res.json({
+        eventId: ev.id,
+        eventName: ev.name,
+        summary: parsed.summary,
+        detectedColumns: parsed.detectedColumns,
+        allowedCategories: parsed.allowedCategories,
+        rows: sanitizedRows
+      });
+    } catch (err) {
+      res.status(400).json({ message: err.message || 'Failed to parse Excel/CSV file' });
+    }
+  });
+
+  router.post('/admin/visitors/bulk-import', exAuth('FIRST_CIRCLE_ADMIN'), async (req, res) => {
+    try {
+      const targetEventId = req.exUser.isCoreAdmin ? Number(req.body?.eventId) : (req.exUser.event_id || Number(req.body?.eventId));
+      const ev = targetEventId
+        ? exDb.prepare('SELECT * FROM exhibition_events WHERE id=?').get(targetEventId)
+        : exDb.prepare("SELECT * FROM exhibition_events WHERE status='ACTIVE' ORDER BY id DESC LIMIT 1").get();
+      if (!ev) return res.status(404).json({ message: 'Exhibition event not found' });
+      if (!req.exUser.isCoreAdmin && req.exUser.event_id !== ev.id) return res.status(403).json({ message: 'Forbidden' });
+
+      const registrationMode = ['PRE_REGISTERED', 'ASSISTED', 'VIP_INVITE'].includes(String(req.body?.registrationMode || '').toUpperCase())
+        ? String(req.body.registrationMode).toUpperCase()
+        : 'PRE_REGISTERED';
+      const autoCheckIn = registrationMode === 'ASSISTED' || req.body?.autoCheckIn === true;
+      const sendAck = req.body?.sendAck === true;
+      const fileName = String(req.body?.fileName || 'visitors.xlsx').slice(0, 120);
+
+      const parsed = await parseAndValidateBulkVisitors({
+        event: ev,
+        fileName,
+        fileBase64: req.body?.fileBase64,
+        defaultCategory: req.body?.defaultCategory || 'GENERAL',
+        defaultConsentExhibitor: req.body?.defaultConsentExhibitor === true,
+        defaultConsentUpdates: req.body?.defaultConsentUpdates === true
+      });
+
+      const baseUrl = getEventBaseUrl(req, ev);
+      const nowIso = new Date().toISOString();
+      const imported = [];
+      const skipped = [];
+
+      const insVisitor = exDb.prepare(`
+        INSERT INTO exhibition_visitors (
+          event_id, express_code, pass_token, share_pin, name,
+          mobile_enc, mobile_hmac, mobile_masked, mobile_last4,
+          email_enc, email_hmac, email_masked, company, designation, district, taluk, category, is_vip,
+          registration_type, counter_id, registered_by_user_id,
+          entry_status, entry_count, first_entry_at, last_entry_at
+        ) VALUES (
+          ?, ?, ?, ?, ?,
+          ?, ?, ?, ?,
+          ?, ?, ?, ?, ?, ?, ?, ?, ?,
+          ?, ?, ?,
+          ?, ?, ?, ?
+        )
+      `);
+      const insConsent = exDb.prepare(`
+        INSERT INTO dpdp_consent_logs (event_id, visitor_id, purpose_code, granted, notice_version, consent_channel)
+        VALUES (?, ?, ?, ?, ?, 'BULK_EXCEL_IMPORT')
+      `);
+      const insEntry = exDb.prepare(`
+        INSERT INTO exhibition_entries (event_id, visitor_id, scan_type, counter_name, scanned_by_user_id, flag_status)
+        VALUES (?, ?, 'ENTRY', 'Bulk Excel Import', ?, ?)
+      `);
+
+      exDb.exec('BEGIN');
+      try {
+        for (const row of parsed.rows) {
+          if (row.status !== 'READY') {
+            skipped.push({
+              rowNum: row.rowNum,
+              name: row.name,
+              mobile: row.mobile,
+              status: row.status,
+              reason: row.message
+            });
+            continue;
+          }
+
+          const expressCode = generateExpressCode(exDb);
+          const passToken = 'EXPASS-' + crypto.randomBytes(12).toString('hex').toUpperCase();
+          const sharePin = String(crypto.randomInt(1000, 9999));
+          const isVip = row.category === 'VIP' ? 1 : 0;
+          const entryStatus = autoCheckIn ? 'CHECKED_IN' : 'REGISTERED';
+          const regType = isVip && registrationMode === 'PRE_REGISTERED' ? 'VIP_INVITE' : registrationMode;
+
+          const r = insVisitor.run(
+            ev.id, expressCode, passToken, sharePin, row.name,
+            encryptPII(row.mobile), row._mobileHmac, maskMobile(row.mobile), row.mobile.slice(-4),
+            row.email ? encryptPII(row.email) : null, row._emailHmac, row.email ? maskEmail(row.email) : null,
+            row.company || null,
+            row.designation || null,
+            row.district || null,
+            row.taluk || null,
+            row.category, isVip,
+            regType, `Bulk Import (${fileName})`, req.exUser.id,
+            entryStatus, autoCheckIn ? 1 : 0,
+            autoCheckIn ? nowIso : null,
+            autoCheckIn ? nowIso : null
+          );
+          const visitorId = Number(r.lastInsertRowid);
+
+          insConsent.run(ev.id, visitorId, 'ENTRY_REGISTRATION', 1, ev.notice_version);
+          insConsent.run(ev.id, visitorId, 'EXHIBITOR_LEAD_SHARE', row.consent_exhibitor ? 1 : 0, ev.notice_version);
+          insConsent.run(ev.id, visitorId, 'POST_EVENT_UPDATES', row.consent_updates ? 1 : 0, ev.notice_version);
+
+          if (autoCheckIn) {
+            insEntry.run(ev.id, visitorId, req.exUser.id, isVip ? 'VIP_PRIORITY' : 'OK');
+          }
+
+          if (sendAck) {
+            enqueueVisitorAcknowledgements({ event: ev, visitorId, hasEmail: Boolean(row.email), delaySeconds: 10 });
+          }
+
+          imported.push({
+            rowNum: row.rowNum,
+            visitorId,
+            name: row.name,
+            mobile: row.mobile,
+            email: row.email || '',
+            category: row.category,
+            expressCode,
+            sharePin,
+            passToken,
+            passUrl: `${baseUrl}/?exhibitionPass=${passToken}`,
+            entryStatus,
+            consent_exhibitor: row.consent_exhibitor,
+            consent_updates: row.consent_updates
+          });
+        }
+        exDb.exec('COMMIT');
+      } catch (err) {
+        exDb.exec('ROLLBACK');
+        throw err;
+      }
+
+      exAudit(
+        ev.id,
+        req.exUser.id,
+        req.exUser.role,
+        'BULK_VISITORS_IMPORTED',
+        'EVENT',
+        ev.id,
+        `File=${fileName}, Created=${imported.length}, Skipped=${skipped.length}, Mode=${registrationMode}, Ack=${sendAck ? 'ON' : 'OFF'}`
+      );
+
+      res.status(201).json({
+        ok: true,
+        eventId: ev.id,
+        eventName: ev.name,
+        fileName,
+        createdCount: imported.length,
+        skippedCount: skipped.length,
+        imported,
+        skipped
+      });
+    } catch (err) {
+      res.status(400).json({ message: err.message || 'Bulk Excel import failed' });
+    }
+  });
+
   router.get('/admin/visitors/:eventId', exAuth('FIRST_CIRCLE_ADMIN'), (req, res) => {
     const eventId = Number(req.params.eventId);
     if (!req.exUser.isCoreAdmin && req.exUser.event_id !== eventId) return res.status(403).json({ message: 'Forbidden' });
+    const isSuperAdmin = req.exUser.role === 'SUPER_ADMIN';
+    const rawLimit = Number(req.query.limit);
+    const hasLimit = Number.isInteger(rawLimit) && rawLimit > 0;
+    const limitSql = hasLimit ? ` LIMIT ${Math.min(rawLimit, 50000)}` : '';
     const rows = exDb.prepare(`
-      SELECT v.id, v.express_code, v.pass_token, v.name, v.mobile_masked, v.email_masked, v.company, v.designation, v.district, v.taluk,
+      SELECT v.id, v.express_code, v.pass_token, v.name,
+             v.mobile_enc, v.mobile_masked, v.email_enc, v.email_masked,
+             v.company, v.designation, v.district, v.taluk,
              v.category, v.is_vip, v.registration_type, v.counter_id, v.entry_status, v.entry_count,
              v.first_entry_at, v.last_entry_at, v.exit_at, v.dpdp_erased, v.erased_at, v.created_at,
              (SELECT status FROM exhibition_notifications n WHERE n.visitor_id=v.id AND n.channel='WHATSAPP' ORDER BY n.id DESC LIMIT 1) as ack_wa_status,
              (SELECT status FROM exhibition_notifications n WHERE n.visitor_id=v.id AND n.channel='EMAIL' ORDER BY n.id DESC LIMIT 1) as ack_email_status,
-             (SELECT status FROM exhibition_notifications n WHERE n.visitor_id=v.id AND n.channel='SMS' ORDER BY n.id DESC LIMIT 1) as ack_sms_status
+             (SELECT status FROM exhibition_notifications n WHERE n.visitor_id=v.id AND n.channel='SMS' ORDER BY n.id DESC LIMIT 1) as ack_sms_status,
+             (SELECT granted FROM dpdp_consent_logs c WHERE c.visitor_id=v.id AND c.purpose_code='EXHIBITOR_LEAD_SHARE' AND c.target_exhibitor_id IS NULL ORDER BY c.id DESC LIMIT 1) as consent_exhibitor,
+             (SELECT granted FROM dpdp_consent_logs c WHERE c.visitor_id=v.id AND c.purpose_code='POST_EVENT_UPDATES' AND c.target_exhibitor_id IS NULL ORDER BY c.id DESC LIMIT 1) as consent_updates
       FROM exhibition_visitors v
       WHERE v.event_id=?
-      ORDER BY v.id DESC LIMIT 500
+      ORDER BY v.id DESC${limitSql}
     `).all(eventId);
-    res.json(rows);
+
+    const formatted = rows.map(r => {
+      const base = {
+        id: r.id,
+        express_code: r.express_code,
+        pass_token: r.pass_token,
+        name: r.name,
+        mobile_masked: r.mobile_masked,
+        email_masked: r.email_masked,
+        company: r.company,
+        designation: r.designation,
+        district: r.district,
+        taluk: r.taluk,
+        category: r.category,
+        is_vip: r.is_vip,
+        registration_type: r.registration_type,
+        counter_id: r.counter_id,
+        entry_status: r.entry_status,
+        entry_count: r.entry_count,
+        first_entry_at: r.first_entry_at,
+        last_entry_at: r.last_entry_at,
+        exit_at: r.exit_at,
+        dpdp_erased: r.dpdp_erased,
+        erased_at: r.erased_at,
+        created_at: r.created_at,
+        ack_wa_status: r.ack_wa_status,
+        ack_email_status: r.ack_email_status,
+        ack_sms_status: r.ack_sms_status,
+        consent_exhibitor: r.consent_exhibitor === 1,
+        consent_updates: r.consent_updates === 1
+      };
+      if (isSuperAdmin) {
+        base.mobile = r.dpdp_erased ? null : decryptPII(r.mobile_enc);
+        base.email = r.dpdp_erased ? null : decryptPII(r.email_enc);
+      }
+      return base;
+    });
+
+    if (isSuperAdmin && req.query.audit === '1') {
+      exAudit(eventId, req.exUser.id, req.exUser.role, 'SUPER_ADMIN_VIEWED_VISITORS', 'EVENT', eventId, `Viewed ${formatted.length} unmasked visitor records`);
+    }
+    res.json(formatted);
   });
 
   // Manual resend of ID card acknowledgement (MSG91 WhatsApp / Email / SMS)
@@ -3470,7 +4542,14 @@ export function mountExhibitionModule(app, { secret, sendEmail = null, getSettin
     if (!ev) return res.status(404).json({ message: 'Event not found' });
 
     const format = req.query.format || 'json';
-    const visitors = exDb.prepare('SELECT * FROM exhibition_visitors WHERE event_id=? ORDER BY id ASC').all(eventId).map(v => ({
+    const visitors = exDb.prepare(`
+      SELECT v.*,
+             (SELECT granted FROM dpdp_consent_logs c WHERE c.visitor_id=v.id AND c.purpose_code='EXHIBITOR_LEAD_SHARE' AND c.target_exhibitor_id IS NULL ORDER BY c.id DESC LIMIT 1) as consent_exhibitor,
+             (SELECT granted FROM dpdp_consent_logs c WHERE c.visitor_id=v.id AND c.purpose_code='POST_EVENT_UPDATES' AND c.target_exhibitor_id IS NULL ORDER BY c.id DESC LIMIT 1) as consent_updates
+      FROM exhibition_visitors v
+      WHERE v.event_id=?
+      ORDER BY v.id ASC
+    `).all(eventId).map(v => ({
       express_code: v.express_code,
       name: v.name,
       mobile: v.dpdp_erased ? null : decryptPII(v.mobile_enc),
@@ -3485,6 +4564,8 @@ export function mountExhibitionModule(app, { secret, sendEmail = null, getSettin
       entry_status: v.entry_status,
       entry_count: v.entry_count,
       first_entry_at: v.first_entry_at,
+      consent_exhibitor: v.consent_exhibitor === 1,
+      consent_updates: v.consent_updates === 1,
       dpdp_erased: Boolean(v.dpdp_erased),
       created_at: v.created_at
     }));
@@ -3492,10 +4573,10 @@ export function mountExhibitionModule(app, { secret, sendEmail = null, getSettin
     exAudit(eventId, req.exUser.id, req.exUser.role, 'EVENT_DATA_EXPORTED', 'EVENT', eventId, `Format=${format}, Rows=${visitors.length}`);
 
     if (format === 'csv') {
-      const header = ['Express Code', 'Name', 'Mobile', 'Email', 'Company', 'Designation', 'District', 'Taluk', 'Category', 'VIP', 'Reg Type', 'Entry Status', 'Entry Count', 'First Entry', 'DPDP Erased', 'Created At'];
+      const header = ['Express Code', 'Name', 'Mobile', 'Email', 'Company', 'Designation', 'District', 'Taluk', 'Category', 'VIP', 'Reg Type', 'Entry Status', 'Entry Count', 'First Entry', 'Exhibitor Consent', 'Updates Consent', 'DPDP Erased', 'Created At'];
       const lines = [header.join(',')];
       for (const v of visitors) {
-        lines.push([v.express_code, v.name, v.mobile, v.email, v.company, v.designation, v.district, v.taluk, v.category, v.is_vip, v.registration_type, v.entry_status, v.entry_count, v.first_entry_at, v.dpdp_erased, v.created_at].map(csvEscape).join(','));
+        lines.push([v.express_code, v.name, v.mobile, v.email, v.company, v.designation, v.district, v.taluk, v.category, v.is_vip, v.registration_type, v.entry_status, v.entry_count, v.first_entry_at, v.consent_exhibitor ? 'YES' : 'NO', v.consent_updates ? 'YES' : 'NO', v.dpdp_erased, v.created_at].map(csvEscape).join(','));
       }
       res.setHeader('Content-Type', 'text/csv');
       res.setHeader('Content-Disposition', `attachment; filename="exhibition-${ev.slug}-export.csv"`);

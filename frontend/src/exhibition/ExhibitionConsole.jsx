@@ -184,6 +184,30 @@ export function ExhibitionConsole({ onExitToCore }) {
   const [bulkStallText, setBulkStallText] = useState('');
   const [bulkStallResult, setBulkStallResult] = useState(null);
 
+  // Visitor Table Search (Analytics tab)
+  const [visitorSearch, setVisitorSearch] = useState('');
+
+  // On-Premise CCTV Footfall Counter State (Analytics tab)
+  const [cctvKeys, setCctvKeys] = useState([]);
+  const [cctvKeyLabel, setCctvKeyLabel] = useState('');
+  const [cctvNewKey, setCctvNewKey] = useState('');
+  const [cctvMsg, setCctvMsg] = useState('');
+  const [showCctvSetup, setShowCctvSetup] = useState(false);
+  const [cctvCopied, setCctvCopied] = useState('');
+
+  // Bulk Excel / CSV Visitor Registration State
+  const [bulkFileName, setBulkFileName] = useState('');
+  const [bulkFileBase64, setBulkFileBase64] = useState('');
+  const [bulkDefaultCategory, setBulkDefaultCategory] = useState('GENERAL');
+  const [bulkRegMode, setBulkRegMode] = useState('PRE_REGISTERED');
+  const [bulkConsentExhibitor, setBulkConsentExhibitor] = useState(false);
+  const [bulkConsentUpdates, setBulkConsentUpdates] = useState(false);
+  const [bulkSendAck, setBulkSendAck] = useState(false);
+  const [bulkPreview, setBulkPreview] = useState(null);
+  const [bulkResult, setBulkResult] = useState(null);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkMsg, setBulkMsg] = useState('');
+
   // Super Admin Master Data Form
   const [masterForm, setMasterForm] = useState({
     name: '',
@@ -353,14 +377,16 @@ export function ExhibitionConsole({ onExitToCore }) {
     if (!activeEvent) return;
     setAnalyticsError('');
     try {
-      const [an, vis, rec] = await Promise.all([
+      const [an, vis, rec, ckeys] = await Promise.all([
         exApi(`/admin/analytics/${activeEvent.id}`),
         exApi(`/admin/visitors/${activeEvent.id}`),
-        exApi(`/admin/reconciliation/${activeEvent.id}`)
+        exApi(`/admin/reconciliation/${activeEvent.id}`),
+        exApi(`/admin/cctv/${activeEvent.id}/keys`).catch(() => [])
       ]);
       setAnalytics(an);
       setVisitorsList(vis);
       setReconData(rec);
+      setCctvKeys(Array.isArray(ckeys) ? ckeys : []);
     } catch (err) {
       setAnalyticsError(err.message || 'Failed to load analytics');
     }
@@ -636,8 +662,9 @@ export function ExhibitionConsole({ onExitToCore }) {
   const navTabs = [
     isGateStaff && { id: 'gate', label: '⚡ Gate Scanner & Desk' },
     isVipStaff && { id: 'vip', label: '👑 VIP Protocol Desk' },
-    isExhibitor && { id: 'exhibitor', label: '🤝 Stall Lead Hub' },
+    isAdmin && { id: 'bulk', label: '📥 Bulk Excel Reg' },
     isAdmin && { id: 'analytics', label: '📊 Event Analytics' },
+    isExhibitor && { id: 'exhibitor', label: '🤝 Stall Lead Hub' },
     isAdmin && { id: 'master', label: isSuperAdmin ? '⚙️ Master Data (Super Admin)' : '⚙️ Event Master Data' },
     isAdmin && { id: 'dpdp', label: '🛡️ Events, DPDP & Detach' }
   ].filter(Boolean);
@@ -1110,6 +1137,10 @@ export function ExhibitionConsole({ onExitToCore }) {
                     <input type="checkbox" checked={assistedForm.consent_exhibitor} onChange={e => setAssistedForm(p => ({ ...p, consent_exhibitor: e.target.checked }))} />
                     <span>{deskLang === 'kn' ? '[ಐಚ್ಛಿಕ] ಪ್ರದರ್ಶಕರ ಸ್ಟಾಲ್ ಸಂಪರ್ಕ ಹಂಚಿಕೆಗೆ ಸಮ್ಮತಿ' : '[Optional] Visitor opted in to exhibitor networking'}</span>
                   </label>
+                  <label style={{ display: 'flex', gap: '8px', fontSize: '12px', cursor: 'pointer' }}>
+                    <input type="checkbox" checked={assistedForm.consent_updates} onChange={e => setAssistedForm(p => ({ ...p, consent_updates: e.target.checked }))} />
+                    <span>{deskLang === 'kn' ? '[ಐಚ್ಛಿಕ] ಮುಂದಿನ ಪ್ರದರ್ಶನಗಳ ಮಾಹಿತಿ / ಆಹ್ವಾನಗಳನ್ನು ಪಡೆಯಲು ಸಮ್ಮತಿ' : '[Optional] Visitor opted in to future expo updates'}</span>
+                  </label>
                   <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                     <button
                       type="submit"
@@ -1504,6 +1535,8 @@ export function ExhibitionConsole({ onExitToCore }) {
                 { label: 'Reg → Entry Conversion', val: `${analytics.summary.conversionRate}%`, color: '#8b5cf6' },
                 { label: 'Peak Hour (IST)', val: analytics.peakHour ? `${analytics.peakHour.hour_slot.slice(11)} (${analytics.peakHour.count})` : '-', color: '#ec4899' },
                 { label: 'Peak Minute (IST)', val: analytics.peakMinute ? `${analytics.peakMinute.minute_slot.slice(0, 5)} (${analytics.peakMinute.count})` : '-', color: '#6366f1' },
+                { label: 'CCTV Total IN (Est.)', val: analytics.cctvFootfall?.totals?.totalIn ?? 0, color: '#0284c7' },
+                { label: 'CCTV Est. Inside', val: analytics.cctvFootfall?.totals?.estimatedInside ?? 0, color: '#0891b2' },
                 { label: 'DPDP Erasures / Open Grv', val: `${analytics.dpdpStats.erasedVisitors} / ${analytics.dpdpStats.openGrievances}`, color: '#0f172a' }
               ].map(k => (
                 <div key={k.label} style={{ background: 'var(--bg-card)', padding: '14px 16px', borderRadius: '14px', border: '1px solid var(--border-color)', borderTop: `4px solid ${k.color}` }}>
@@ -1658,6 +1691,254 @@ export function ExhibitionConsole({ onExitToCore }) {
               </div>
             </div>
 
+            {/* On-Premise CCTV Footfall Counter (Live Telemetry — Separate from Verified QR) */}
+            {(() => {
+              const cctv = analytics.cctvFootfall || {
+                totals: { totalIn: 0, totalOut: 0, estimatedInside: 0, cameraCount: 0, readingCount: 0, latestReadingAt: null, verifiedQrFootfall: 0, varianceVsQr: 0 },
+                byCamera: [],
+                hourly: [],
+                daily: [],
+                recentLogs: []
+              };
+              const maxCctvHour = Math.max(1, ...(cctv.hourly || []).map(h => h.in_count));
+              const ingestUrl = `${window.location.origin}/api/exhibition/cctv/footfall`;
+              const sampleCurl = `curl -X POST "${ingestUrl}" \\\n  -H "Content-Type: application/json" \\\n  -H "X-API-Key: ${cctvNewKey || 'YOUR_CCTV_API_KEY'}" \\\n  -d '{"camera_id":"CAM-GATE-4","camera_name":"Gate 4 Main Entrance","zone":"MAIN_GATE","in_count":14,"out_count":3,"occupancy_estimate":120,"count_mode":"INCREMENTAL"}'`;
+              return (
+                <div style={{ background: 'var(--bg-card)', padding: '18px', borderRadius: '16px', border: '2px solid #0284c7' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
+                    <div>
+                      <h3 style={{ margin: 0, fontSize: '15px' }}>📹 On-Premise CCTV Footfall Counter (Live Feed)</h3>
+                      <p style={{ margin: '2px 0 0', fontSize: '11px', color: 'var(--text-muted)' }}>
+                        Automated headcounts pushed via API from your on-premise CCTV/AI counter. Kept separate from Verified QR scans for clean reconciliation.
+                      </p>
+                    </div>
+                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                      <button type="button" className="btn-secondary" style={{ fontSize: '11.5px', padding: '5px 10px' }} onClick={() => setShowCctvSetup(v => !v)}>
+                        🔑 {showCctvSetup ? 'Hide API Keys & Setup' : 'API Keys & Setup'}
+                      </button>
+                      <button type="button" className="btn-secondary" style={{ fontSize: '11.5px', padding: '5px 10px' }} onClick={() => downloadAuthenticatedFile(`/admin/cctv/${activeEvent.id}/export`, `${activeEvent.slug}-cctv-footfall.csv`)}>
+                        ⬇️ Export CCTV CSV
+                      </button>
+                      <button type="button" className="btn-secondary" style={{ fontSize: '11.5px', padding: '5px 10px' }} onClick={loadAnalytics}>
+                        ↻ Refresh
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Summary Strip */}
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 140px), 1fr))', gap: '10px', marginBottom: '14px' }}>
+                    {[
+                      { label: 'CCTV Total IN', val: cctv.totals.totalIn, color: '#0284c7' },
+                      { label: 'CCTV Total OUT', val: cctv.totals.totalOut, color: '#64748b' },
+                      { label: 'Est. Inside', val: cctv.totals.estimatedInside, color: '#0891b2' },
+                      { label: 'Verified QR (Ind+Grp)', val: cctv.totals.verifiedQrFootfall, color: '#059669' },
+                      { label: 'Variance (CCTV − QR)', val: `${cctv.totals.varianceVsQr >= 0 ? '+' : ''}${cctv.totals.varianceVsQr}`, color: cctv.totals.varianceVsQr === 0 ? '#059669' : '#d97706' },
+                      { label: 'Cameras / Readings', val: `${cctv.totals.cameraCount} / ${cctv.totals.readingCount}`, color: '#475569' }
+                    ].map(m => (
+                      <div key={m.label} style={{ background: 'var(--bg-card-subtle)', borderRadius: '10px', padding: '10px 12px', border: '1px solid var(--border-color)', borderLeft: `3px solid ${m.color}` }}>
+                        <div style={{ fontSize: '10.5px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>{m.label}</div>
+                        <div style={{ fontSize: '18px', fontWeight: 800, marginTop: '2px' }}>{m.val}</div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {cctv.totals.latestReadingAt && (
+                    <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginBottom: '12px' }}>
+                      Last counter update: <strong>{formatIstShort(cctv.totals.latestReadingAt)}</strong>
+                    </div>
+                  )}
+
+                  {/* Collapsible API Key Management & Integration Snippet */}
+                  {showCctvSetup && (
+                    <div style={{ background: 'var(--bg-card-subtle)', border: '1px solid var(--border-color)', borderRadius: '12px', padding: '14px', marginBottom: '14px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                      <div style={{ fontSize: '13px', fontWeight: 700 }}>🔑 CCTV Ingest API Keys &amp; Endpoint Setup</div>
+                      {cctvMsg && (
+                        <div className={`alert-box ${cctvMsg.startsWith('Error') ? 'alert-error' : 'alert-success'}`} style={{ fontSize: '12px' }}>
+                          {cctvMsg}
+                        </div>
+                      )}
+                      {cctvNewKey && (
+                        <div style={{ background: '#ecfdf5', border: '1px solid #6ee7b7', borderRadius: '8px', padding: '10px 12px', fontSize: '12px' }}>
+                          <div style={{ fontWeight: 700, color: '#065f46', marginBottom: '4px' }}>New API Key (copy now — shown only once):</div>
+                          <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                            <code style={{ background: '#ffffff', padding: '4px 8px', borderRadius: '6px', border: '1px solid #a7f3d0', fontSize: '12px', userSelect: 'all' }}>{cctvNewKey}</code>
+                            <button type="button" className="btn-secondary" style={{ fontSize: '11px', padding: '4px 8px' }} onClick={() => { navigator.clipboard?.writeText(cctvNewKey); setCctvCopied('key'); setTimeout(() => setCctvCopied(''), 2000); }}>
+                              {cctvCopied === 'key' ? '✓ Copied' : 'Copy Key'}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                      <form
+                        onSubmit={async (e) => {
+                          e.preventDefault();
+                          setCctvMsg('');
+                          setCctvNewKey('');
+                          try {
+                            const r = await exApi(`/admin/cctv/${activeEvent.id}/keys`, {
+                              method: 'POST',
+                              body: JSON.stringify({ label: cctvKeyLabel.trim() || 'On-Premise CCTV Counter' })
+                            });
+                            setCctvNewKey(r.apiKey);
+                            setCctvKeyLabel('');
+                            setCctvMsg(r.message);
+                            loadAnalytics();
+                          } catch (err) {
+                            setCctvMsg('Error: ' + err.message);
+                          }
+                        }}
+                        style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}
+                      >
+                        <input
+                          className="form-control"
+                          placeholder="Key label (e.g. Gate 4 Camera / NVR Script)"
+                          value={cctvKeyLabel}
+                          onChange={e => setCctvKeyLabel(e.target.value)}
+                          style={{ flex: '1 1 240px', maxWidth: '340px' }}
+                        />
+                        <button type="submit" className="btn-primary" style={{ fontSize: '12px' }}>+ Generate API Key</button>
+                      </form>
+
+                      {cctvKeys.length > 0 && (
+                        <div style={{ overflowX: 'auto' }}>
+                          <table className="data-table">
+                            <thead>
+                              <tr><th>Label</th><th>Key Prefix</th><th>Status</th><th>Last Used (IST)</th><th>Action</th></tr>
+                            </thead>
+                            <tbody>
+                              {cctvKeys.map(k => (
+                                <tr key={k.id}>
+                                  <td><strong>{k.label}</strong></td>
+                                  <td><code>{k.key_prefix}</code></td>
+                                  <td><span className={`badge ${k.active ? 'badge-approved' : 'badge-rejected'}`}>{k.active ? 'ACTIVE' : 'REVOKED'}</span></td>
+                                  <td>{k.last_used_at ? formatIstShort(k.last_used_at) : 'Never'}</td>
+                                  <td>
+                                    {k.active === 1 && (
+                                      <button
+                                        type="button"
+                                        className="btn-secondary"
+                                        style={{ padding: '2px 8px', fontSize: '11px', color: '#dc2626', borderColor: '#fecaca', background: '#fef2f2' }}
+                                        onClick={async () => {
+                                          if (!window.confirm(`Revoke CCTV API key "${k.label}"? Devices using it will stop authenticating immediately.`)) return;
+                                          try {
+                                            const r = await exApi(`/admin/cctv/keys/${k.id}`, { method: 'DELETE' });
+                                            setCctvMsg(r.message);
+                                            loadAnalytics();
+                                          } catch (err) {
+                                            setCctvMsg('Error: ' + err.message);
+                                          }
+                                        }}
+                                      >
+                                        Revoke
+                                      </button>
+                                    )}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+
+                      <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+                        <strong>Endpoint:</strong> <code>POST {ingestUrl}</code> &bull; Supports single reading or batch <code>{'{ "readings": [ ... ] }'}</code> (up to 500 per request).<br />
+                        <strong>Count modes:</strong> <code>INCREMENTAL</code> (count per window, summed) or <code>CUMULATIVE</code> (running daily total per camera, deduplicated via MAX). Pass optional <code>external_record_id</code> for idempotent retries.
+                      </div>
+                      <div style={{ position: 'relative' }}>
+                        <pre style={{ margin: 0, padding: '10px 12px', background: '#0f172a', color: '#e2e8f0', borderRadius: '8px', fontSize: '11px', overflowX: 'auto', lineHeight: 1.5 }}>{sampleCurl}</pre>
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          style={{ position: 'absolute', top: '6px', right: '6px', fontSize: '10.5px', padding: '3px 8px' }}
+                          onClick={() => { navigator.clipboard?.writeText(sampleCurl); setCctvCopied('curl'); setTimeout(() => setCctvCopied(''), 2000); }}
+                        >
+                          {cctvCopied === 'curl' ? '✓ Copied' : 'Copy cURL'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Hourly Chart & Camera Breakdown */}
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 320px), 1fr))', gap: '14px' }}>
+                    <div style={{ background: 'var(--bg-card-subtle)', padding: '12px', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
+                      <div style={{ fontSize: '12.5px', fontWeight: 700, marginBottom: '8px' }}>Hourly CCTV Footfall (IST)</div>
+                      {(!cctv.hourly || cctv.hourly.length === 0) ? (
+                        <p style={{ margin: 0, fontSize: '12px', color: 'var(--text-muted)' }}>No CCTV readings received yet. Generate an API key above to connect your on-premise counter.</p>
+                      ) : (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '7px', maxHeight: '180px', overflowY: 'auto' }}>
+                          {cctv.hourly.map(h => (
+                            <div key={h.hour_slot}>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11.5px', marginBottom: '2px' }}>
+                                <span><code>{h.hour_slot}</code></span>
+                                <span><strong>{h.in_count} IN</strong> / {h.out_count} OUT</span>
+                              </div>
+                              <div style={{ height: '7px', background: '#e2e8f0', borderRadius: '999px', overflow: 'hidden' }}>
+                                <div style={{ width: `${(h.in_count / maxCctvHour) * 100}%`, height: '100%', background: '#0284c7' }} />
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div style={{ background: 'var(--bg-card-subtle)', padding: '12px', borderRadius: '12px', border: '1px solid var(--border-color)', overflowX: 'auto' }}>
+                      <div style={{ fontSize: '12.5px', fontWeight: 700, marginBottom: '8px' }}>Camera-Wise Breakdown</div>
+                      <table className="data-table">
+                        <thead>
+                          <tr><th>Camera / Zone</th><th>Mode</th><th>IN</th><th>OUT</th><th>Occ.</th><th>Last Seen</th></tr>
+                        </thead>
+                        <tbody>
+                          {(cctv.byCamera || []).map(c => (
+                            <tr key={c.camera_id}>
+                              <td>
+                                <strong>{c.camera_name}</strong>
+                                <div style={{ fontSize: '10.5px', color: 'var(--text-muted)' }}><code>{c.camera_id}</code> &bull; {c.zone}</div>
+                              </td>
+                              <td><span className="badge badge-pending">{c.count_mode}</span></td>
+                              <td><strong>{c.total_in}</strong></td>
+                              <td>{c.total_out}</td>
+                              <td>{c.latest_occupancy ?? '-'}</td>
+                              <td style={{ fontSize: '11px', whiteSpace: 'nowrap' }}>{formatIstShort(c.last_seen_at)}</td>
+                            </tr>
+                          ))}
+                          {(!cctv.byCamera || cctv.byCamera.length === 0) && (
+                            <tr><td colSpan={6} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>No cameras reporting yet.</td></tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  {cctv.recentLogs && cctv.recentLogs.length > 0 && (
+                    <details style={{ marginTop: '12px' }}>
+                      <summary style={{ cursor: 'pointer', fontSize: '12px', fontWeight: 700, color: 'var(--text-muted)' }}>
+                        View Recent CCTV Readings ({Math.min(cctv.recentLogs.length, 40)} latest)
+                      </summary>
+                      <div style={{ overflowX: 'auto', marginTop: '8px', maxHeight: '220px', overflowY: 'auto' }}>
+                        <table className="data-table">
+                          <thead>
+                            <tr><th>Window Start (IST)</th><th>Camera</th><th>Zone</th><th>Mode</th><th>IN</th><th>OUT</th><th>Occ.</th></tr>
+                          </thead>
+                          <tbody>
+                            {cctv.recentLogs.map(r => (
+                              <tr key={r.id}>
+                                <td style={{ whiteSpace: 'nowrap', fontSize: '11px' }}>{formatIstShort(r.window_start)}</td>
+                                <td><code>{r.camera_id}</code></td>
+                                <td>{r.zone}</td>
+                                <td>{r.count_mode}</td>
+                                <td><strong>{r.in_count}</strong></td>
+                                <td>{r.out_count}</td>
+                                <td>{r.occupancy_estimate ?? '-'}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </details>
+                  )}
+                </div>
+              );
+            })()}
+
             {/* Multi-Source Footfall Reconciliation (QR vs DFMD vs CCTV/AI vs Wi-Fi) */}
             <div style={{ background: 'var(--bg-card)', padding: '18px', borderRadius: '16px', border: '2px solid #0ea5e9' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
@@ -1756,95 +2037,460 @@ export function ExhibitionConsole({ onExitToCore }) {
             </div>
 
             <div style={{ background: 'var(--bg-card)', padding: '18px', borderRadius: '16px', border: '1px solid var(--border-color)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
-                <h3 style={{ margin: 0, fontSize: '15px' }}>Registered Visitors (DPDP Masked View)</h3>
-                <button type="button" className="btn-secondary" onClick={() => downloadAuthenticatedFile(`/admin/events/${activeEvent.id}/export?format=csv`, `${activeEvent.slug}-report.csv`)}>
-                  ⬇️ Export Event CSV
+              {(() => {
+                const q = visitorSearch.trim().toLowerCase();
+                const filteredVisitors = q
+                  ? visitorsList.filter(v => [
+                      v.express_code,
+                      v.name,
+                      isSuperAdmin ? v.mobile : v.mobile_masked,
+                      isSuperAdmin ? v.email : v.email_masked,
+                      v.company,
+                      v.designation,
+                      v.district,
+                      v.taluk,
+                      v.category,
+                      v.registration_type
+                    ].some(val => String(val || '').toLowerCase().includes(q)))
+                  : visitorsList;
+                return (
+                  <>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
+                      <div>
+                        <h3 style={{ margin: 0, fontSize: '15px' }}>
+                          {isSuperAdmin
+                            ? `Registered Visitors — Full View (Super Admin • ${filteredVisitors.length}${q ? ` of ${visitorsList.length}` : ''} total)`
+                            : `Registered Visitors (DPDP Masked View • ${filteredVisitors.length}${q ? ` of ${visitorsList.length}` : ''} total)`}
+                        </h3>
+                        {isSuperAdmin && (
+                          <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                            Unchecking optional DPDP boxes does not hide or delete registrant records. Only DPDP Erasure removes PII.
+                          </div>
+                        )}
+                      </div>
+                      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
+                        <input
+                          type="search"
+                          className="form-control"
+                          placeholder="Search name, code, mobile, district..."
+                          value={visitorSearch}
+                          onChange={e => setVisitorSearch(e.target.value)}
+                          style={{ width: '230px', padding: '6px 10px', fontSize: '12px' }}
+                        />
+                        <button type="button" className="btn-secondary" style={{ fontSize: '12px' }} onClick={() => setTab('bulk')}>
+                          📥 Bulk Excel Reg
+                        </button>
+                        <button type="button" className="btn-secondary" style={{ fontSize: '12px' }} onClick={() => downloadAuthenticatedFile(`/admin/events/${activeEvent.id}/export?format=csv`, `${activeEvent.slug}-report.csv`)}>
+                          ⬇️ Export Event CSV
+                        </button>
+                      </div>
+                    </div>
+                    {resendMsg && <div className={`alert-box ${resendMsg.startsWith('Error') ? 'alert-error' : 'alert-success'}`} style={{ marginBottom: '10px', fontSize: '12px' }}>{resendMsg}</div>}
+                    <div style={{ overflowX: 'auto' }}>
+                      <table className="data-table">
+                        <thead>
+                          <tr>
+                            <th>Code</th>
+                            <th>Name</th>
+                            <th>{isSuperAdmin ? 'Mobile / Email' : 'Mobile (Masked)'}</th>
+                            <th>Company / Title</th>
+                            <th>District / Taluk</th>
+                            <th>Type</th>
+                            <th>DPDP Opt-Ins</th>
+                            <th>Status</th>
+                            <th>Ack (WA / Mail)</th>
+                            <th>Entries</th>
+                            {isAdmin && <th>Actions</th>}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {filteredVisitors.map(v => (
+                            <tr key={v.id}>
+                              <td><code>{v.express_code}</code></td>
+                              <td style={{ overflowWrap: 'anywhere', maxWidth: '180px' }}><strong>{v.name}</strong></td>
+                              <td style={{ whiteSpace: 'nowrap' }}>
+                                {isSuperAdmin ? (
+                                  v.dpdp_erased ? (
+                                    <span style={{ color: 'var(--text-muted)' }}>ERASED</span>
+                                  ) : (
+                                    <div>
+                                      <div style={{ fontFamily: 'var(--font-mono)', fontSize: '12px', fontWeight: 600 }}>{v.mobile || v.mobile_masked}</div>
+                                      {v.email && <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{v.email}</div>}
+                                    </div>
+                                  )
+                                ) : v.mobile_masked}
+                              </td>
+                              <td>
+                                {v.company || '-'}
+                                {v.designation && <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{v.designation}</div>}
+                              </td>
+                              <td>{[v.taluk, v.district].filter(Boolean).join(', ') || '-'}</td>
+                              <td>{v.registration_type} ({v.category})</td>
+                              <td style={{ whiteSpace: 'nowrap', fontSize: '10.5px' }}>
+                                {v.dpdp_erased ? (
+                                  <span style={{ color: 'var(--text-muted)' }}>-</span>
+                                ) : (
+                                  <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+                                    <span className={`badge ${v.consent_exhibitor ? 'badge-approved' : 'badge-pending'}`} title="Exhibitor Stall Lead Sharing">
+                                      Leads:{v.consent_exhibitor ? 'ON' : 'OFF'}
+                                    </span>
+                                    <span className={`badge ${v.consent_updates ? 'badge-approved' : 'badge-pending'}`} title="Future Expo Updates">
+                                      Upd:{v.consent_updates ? 'ON' : 'OFF'}
+                                    </span>
+                                  </div>
+                                )}
+                              </td>
+                              <td><span className={`badge ${v.dpdp_erased ? 'badge-rejected' : 'badge-approved'}`}>{v.dpdp_erased ? 'DPDP ERASED' : v.entry_status}</span></td>
+                              <td style={{ whiteSpace: 'nowrap', fontSize: '11px' }}>
+                                {v.dpdp_erased ? (
+                                  <span style={{ color: 'var(--text-muted)' }}>-</span>
+                                ) : (
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
+                                    <span className={`badge ${v.ack_wa_status === 'FAILED' ? 'badge-rejected' : (v.ack_wa_status === 'SENT' || v.ack_wa_status === 'DELIVERED' || v.ack_wa_status === 'READ' ? 'badge-approved' : 'badge-pending')}`}>
+                                      WA:{v.ack_wa_status || 'NONE'}
+                                    </span>
+                                    {v.ack_email_status && (
+                                      <span className={`badge ${v.ack_email_status === 'FAILED' ? 'badge-rejected' : 'badge-approved'}`}>
+                                        M:{v.ack_email_status}
+                                      </span>
+                                    )}
+                                    <button
+                                      type="button"
+                                      className="btn-secondary"
+                                      title="Resend ID Card Acknowledgement via MSG91 WhatsApp / Email"
+                                      style={{ padding: '2px 6px', fontSize: '10.5px' }}
+                                      onClick={async () => {
+                                        setResendMsg('');
+                                        try {
+                                          const r = await exApi(`/admin/visitors/${v.id}/resend-ack`, { method: 'POST', body: JSON.stringify({}) });
+                                          setResendMsg(r.message);
+                                          loadAnalytics();
+                                        } catch (err) {
+                                          setResendMsg('Error: ' + err.message);
+                                        }
+                                      }}
+                                    >
+                                      ↻ Resend
+                                    </button>
+                                  </div>
+                                )}
+                              </td>
+                              <td>{v.entry_count}</td>
+                              {isAdmin && (
+                                <td style={{ whiteSpace: 'nowrap' }}>
+                                  <button
+                                    type="button"
+                                    className="btn-secondary"
+                                    title="Permanently delete visitor and linked records"
+                                    style={{ padding: '2px 8px', fontSize: '11px', color: '#dc2626', borderColor: '#fecaca', background: '#fef2f2' }}
+                                    onClick={async () => {
+                                      if (!window.confirm(`Permanently delete visitor "${v.name}" (${v.express_code})?\n\nThis removes their registration, entries, leads, consents, notifications, grievances, and ID card image.`)) return;
+                                      setResendMsg('');
+                                      try {
+                                        const r = await exApi(`/admin/visitors/${v.id}`, { method: 'DELETE' });
+                                        setResendMsg(r.message);
+                                        loadAnalytics();
+                                      } catch (err) {
+                                        setResendMsg('Error: ' + err.message);
+                                      }
+                                    }}
+                                  >
+                                    Delete
+                                  </button>
+                                </td>
+                              )}
+                            </tr>
+                          ))}
+                          {filteredVisitors.length === 0 && (
+                            <tr>
+                              <td colSpan={isAdmin ? 11 : 10} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '18px' }}>
+                                {q ? 'No visitors match your search.' : 'No registered visitors yet.'}
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                );
+              })()}
+            </div>
+          </div>
+        )}
+
+        {/* ================= BULK EXCEL / CSV VISITOR REGISTRATION ================= */}
+        {tab === 'bulk' && activeEvent && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+            <div style={{ background: 'var(--bg-card)', padding: '20px', borderRadius: '16px', border: '1px solid var(--border-color)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px', marginBottom: '14px' }}>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '17px' }}>📥 Bulk Visitor Registration (Excel / CSV)</h3>
+                  <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '3px' }}>
+                    Upload an <strong>.xlsx</strong> or <strong>.csv</strong> sheet to register multiple visitors at once for <strong>{activeEvent.name}</strong>.
+                    Every row is validated and duplicate-checked before import.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ fontSize: '12.5px', fontWeight: 700 }}
+                  onClick={() => downloadAuthenticatedFile('/admin/visitors/bulk-template', 'swagatham-bulk-visitors-template.xlsx')}
+                >
+                  ⬇️ Download Excel Template (.xlsx)
                 </button>
               </div>
-              {resendMsg && <div className={`alert-box ${resendMsg.startsWith('Error') ? 'alert-error' : 'alert-success'}`} style={{ marginBottom: '10px', fontSize: '12px' }}>{resendMsg}</div>}
-              <div style={{ overflowX: 'auto' }}>
-                <table className="data-table">
-                  <thead>
-                    <tr><th>Code</th><th>Name</th><th>Mobile (Masked)</th><th>Company / Title</th><th>District / Taluk</th><th>Type</th><th>Status</th><th>Ack (WA / Mail)</th><th>Entries</th>{isAdmin && <th>Actions</th>}</tr>
-                  </thead>
-                  <tbody>
-                    {visitorsList.map(v => (
-                      <tr key={v.id}>
-                        <td><code>{v.express_code}</code></td>
-                        <td style={{ overflowWrap: 'anywhere', maxWidth: '180px' }}><strong>{v.name}</strong></td>
-                        <td>{v.mobile_masked}</td>
-                        <td>
-                          {v.company || '-'}
-                          {v.designation && <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{v.designation}</div>}
-                        </td>
-                        <td>{[v.taluk, v.district].filter(Boolean).join(', ') || '-'}</td>
-                        <td>{v.registration_type} ({v.category})</td>
-                        <td><span className={`badge ${v.dpdp_erased ? 'badge-rejected' : 'badge-approved'}`}>{v.dpdp_erased ? 'DPDP ERASED' : v.entry_status}</span></td>
-                        <td style={{ whiteSpace: 'nowrap', fontSize: '11px' }}>
-                          {v.dpdp_erased ? (
-                            <span style={{ color: 'var(--text-muted)' }}>-</span>
-                          ) : (
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
-                              <span className={`badge ${v.ack_wa_status === 'FAILED' ? 'badge-rejected' : (v.ack_wa_status === 'SENT' || v.ack_wa_status === 'DELIVERED' || v.ack_wa_status === 'READ' ? 'badge-approved' : 'badge-pending')}`}>
-                                WA:{v.ack_wa_status || 'NONE'}
-                              </span>
-                              {v.ack_email_status && (
-                                <span className={`badge ${v.ack_email_status === 'FAILED' ? 'badge-rejected' : 'badge-approved'}`}>
-                                  M:{v.ack_email_status}
-                                </span>
-                              )}
-                              <button
-                                type="button"
-                                className="btn-secondary"
-                                title="Resend ID Card Acknowledgement via MSG91 WhatsApp / Email"
-                                style={{ padding: '2px 6px', fontSize: '10.5px' }}
-                                onClick={async () => {
-                                  setResendMsg('');
-                                  try {
-                                    const r = await exApi(`/admin/visitors/${v.id}/resend-ack`, { method: 'POST', body: JSON.stringify({}) });
-                                    setResendMsg(r.message);
-                                    loadAnalytics();
-                                  } catch (err) {
-                                    setResendMsg('Error: ' + err.message);
-                                  }
-                                }}
-                              >
-                                ↻ Resend
-                              </button>
-                            </div>
-                          )}
-                        </td>
-                        <td>{v.entry_count}</td>
-                        {isAdmin && (
-                          <td style={{ whiteSpace: 'nowrap' }}>
-                            <button
-                              type="button"
-                              className="btn-secondary"
-                              title="Permanently delete visitor and linked records"
-                              style={{ padding: '2px 8px', fontSize: '11px', color: '#dc2626', borderColor: '#fecaca', background: '#fef2f2' }}
-                              onClick={async () => {
-                                if (!window.confirm(`Permanently delete visitor "${v.name}" (${v.express_code})?\n\nThis removes their registration, entries, leads, consents, notifications, grievances, and ID card image.`)) return;
-                                setResendMsg('');
-                                try {
-                                  const r = await exApi(`/admin/visitors/${v.id}`, { method: 'DELETE' });
-                                  setResendMsg(r.message);
-                                  loadAnalytics();
-                                } catch (err) {
-                                  setResendMsg('Error: ' + err.message);
-                                }
-                              }}
-                            >
-                              Delete
-                            </button>
-                          </td>
-                        )}
-                      </tr>
+
+              {bulkMsg && (
+                <div className={`alert-box ${bulkMsg.startsWith('Error') ? 'alert-error' : 'alert-success'}`} style={{ marginBottom: '12px', fontSize: '12.5px' }}>
+                  {bulkMsg}
+                </div>
+              )}
+
+              <div className="form-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '12px', marginBottom: '12px' }}>
+                <div className="form-group">
+                  <label className="form-label">1. Select Excel (.xlsx) or CSV File</label>
+                  <input
+                    type="file"
+                    accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
+                    className="form-control"
+                    style={{ padding: '7px' }}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      setBulkPreview(null);
+                      setBulkResult(null);
+                      setBulkMsg('');
+                      if (!file) { setBulkFileName(''); setBulkFileBase64(''); return; }
+                      if (file.size > 4 * 1024 * 1024) {
+                        setBulkMsg('Error: File exceeds 4 MB limit.');
+                        setBulkFileName('');
+                        setBulkFileBase64('');
+                        return;
+                      }
+                      setBulkFileName(file.name);
+                      const reader = new FileReader();
+                      reader.onload = () => setBulkFileBase64(String(reader.result || ''));
+                      reader.onerror = () => setBulkMsg('Error: Could not read selected file.');
+                      reader.readAsDataURL(file);
+                    }}
+                  />
+                  {bulkFileName && <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '3px' }}>Selected: <strong>{bulkFileName}</strong></div>}
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label">Default Category (if blank in sheet)</label>
+                  <select className="form-control" value={bulkDefaultCategory} onChange={e => { setBulkDefaultCategory(e.target.value); setBulkPreview(null); }}>
+                    {(activeEvent?.categories || ['GENERAL', 'FARMER', 'TRADE_BUYER', 'VIP', 'SPEAKER', 'MEDIA', 'DELEGATE']).map(c => (
+                      <option key={c} value={c}>{CATEGORY_LABELS_I18N[c]?.en || c.replace(/_/g, ' ')}</option>
                     ))}
-                  </tbody>
-                </table>
+                  </select>
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label">Registration Mode</label>
+                  <select className="form-control" value={bulkRegMode} onChange={e => setBulkRegMode(e.target.value)}>
+                    <option value="PRE_REGISTERED">Pre-Registered (Not Checked In Yet)</option>
+                    <option value="ASSISTED">Walk-In / Assisted (Check In Immediately)</option>
+                    <option value="VIP_INVITE">VIP Invite (Registered)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', background: 'var(--bg-card-subtle)', padding: '10px 12px', borderRadius: '10px', border: '1px solid var(--border-color)', fontSize: '12px', marginBottom: '12px' }}>
+                <div style={{ fontWeight: 700, fontSize: '11.5px', color: 'var(--text-muted)' }}>Defaults when sheet columns are blank (unchecked by default — enable only when explicit consent was obtained):</div>
+                <label style={{ display: 'flex', gap: '8px', alignItems: 'center', cursor: 'pointer' }}>
+                  <input type="checkbox" checked={bulkConsentExhibitor} onChange={e => { setBulkConsentExhibitor(e.target.checked); setBulkPreview(null); }} />
+                  <span>[Optional] Exhibitor Stall Lead Sharing Consent</span>
+                </label>
+                <label style={{ display: 'flex', gap: '8px', alignItems: 'center', cursor: 'pointer' }}>
+                  <input type="checkbox" checked={bulkConsentUpdates} onChange={e => { setBulkConsentUpdates(e.target.checked); setBulkPreview(null); }} />
+                  <span>[Optional] Future Expo Updates Consent</span>
+                </label>
+                <label style={{ display: 'flex', gap: '8px', alignItems: 'center', cursor: 'pointer', marginTop: '2px', paddingTop: '6px', borderTop: '1px dashed var(--border-color)' }}>
+                  <input type="checkbox" checked={bulkSendAck} onChange={e => setBulkSendAck(e.target.checked)} />
+                  <span>Queue WhatsApp / Email acknowledgements immediately after import (leave unchecked if importing existing/offline lists)</span>
+                </label>
+              </div>
+
+              <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  disabled={!bulkFileBase64 || bulkBusy}
+                  onClick={async () => {
+                    setBulkBusy(true);
+                    setBulkMsg('');
+                    setBulkResult(null);
+                    try {
+                      const res = await exApi('/admin/visitors/bulk-preview', {
+                        method: 'POST',
+                        body: JSON.stringify({
+                          eventId: activeEvent.id,
+                          fileName: bulkFileName,
+                          fileBase64: bulkFileBase64,
+                          defaultCategory: bulkDefaultCategory,
+                          defaultConsentExhibitor: bulkConsentExhibitor,
+                          defaultConsentUpdates: bulkConsentUpdates
+                        })
+                      });
+                      setBulkPreview(res);
+                      setBulkMsg(`Preview ready: ${res.summary.ready} ready to import, ${res.summary.duplicateDb + res.summary.duplicateFile} duplicate(s), ${res.summary.errors} error(s).`);
+                    } catch (err) {
+                      setBulkPreview(null);
+                      setBulkMsg('Error: ' + err.message);
+                    } finally {
+                      setBulkBusy(false);
+                    }
+                  }}
+                >
+                  {bulkBusy ? 'Processing...' : '🔍 Preview & Validate Sheet'}
+                </button>
+
+                <button
+                  type="button"
+                  className="btn-primary"
+                  disabled={!bulkPreview || bulkPreview.summary.ready === 0 || bulkBusy}
+                  onClick={async () => {
+                    if (!bulkPreview || bulkPreview.summary.ready === 0) return;
+                    if (!window.confirm(`Import ${bulkPreview.summary.ready} visitor(s) into "${activeEvent.name}"?\n\nDuplicates (${bulkPreview.summary.duplicateDb + bulkPreview.summary.duplicateFile}) and invalid rows (${bulkPreview.summary.errors}) will be skipped.`)) return;
+                    setBulkBusy(true);
+                    setBulkMsg('');
+                    try {
+                      const res = await exApi('/admin/visitors/bulk-import', {
+                        method: 'POST',
+                        body: JSON.stringify({
+                          eventId: activeEvent.id,
+                          fileName: bulkFileName,
+                          fileBase64: bulkFileBase64,
+                          defaultCategory: bulkDefaultCategory,
+                          defaultConsentExhibitor: bulkConsentExhibitor,
+                          defaultConsentUpdates: bulkConsentUpdates,
+                          registrationMode: bulkRegMode,
+                          sendAck: bulkSendAck
+                        })
+                      });
+                      setBulkResult(res);
+                      setBulkPreview(null);
+                      setBulkMsg(`Imported ${res.createdCount} visitor(s) successfully (${res.skippedCount} skipped).`);
+                      loadAnalytics();
+                    } catch (err) {
+                      setBulkMsg('Error: ' + err.message);
+                    } finally {
+                      setBulkBusy(false);
+                    }
+                  }}
+                >
+                  {bulkBusy ? 'Importing...' : `✅ Confirm & Import ${bulkPreview?.summary?.ready || 0} Visitors`}
+                </button>
               </div>
             </div>
+
+            {bulkPreview && (
+              <div style={{ background: 'var(--bg-card)', padding: '18px', borderRadius: '16px', border: '1px solid var(--border-color)' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }}>
+                  <h4 style={{ margin: 0, fontSize: '15px' }}>Validation Preview ({bulkPreview.summary.total} rows)</h4>
+                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', fontSize: '11.5px' }}>
+                    <span className="badge badge-approved">Ready: {bulkPreview.summary.ready}</span>
+                    <span className="badge badge-pending">Already in DB: {bulkPreview.summary.duplicateDb}</span>
+                    <span className="badge badge-pending">Dup in File: {bulkPreview.summary.duplicateFile}</span>
+                    <span className="badge badge-rejected">Errors: {bulkPreview.summary.errors}</span>
+                  </div>
+                </div>
+                <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginBottom: '8px' }}>
+                  Detected columns: <code>{bulkPreview.detectedColumns.join(', ')}</code>
+                </div>
+                <div style={{ overflowX: 'auto', maxHeight: '420px', overflowY: 'auto' }}>
+                  <table className="data-table">
+                    <thead>
+                      <tr><th>Row</th><th>Status</th><th>Name</th><th>Mobile</th><th>Email</th><th>Company / Designation</th><th>District / Taluk</th><th>Category</th><th>Opt-Ins</th><th>Validation Note</th></tr>
+                    </thead>
+                    <tbody>
+                      {bulkPreview.rows.map(r => (
+                        <tr key={r.rowNum}>
+                          <td>{r.rowNum}</td>
+                          <td>
+                            <span className={`badge ${r.status === 'READY' ? 'badge-approved' : (r.status === 'ERROR' ? 'badge-rejected' : 'badge-pending')}`}>
+                              {r.status}
+                            </span>
+                          </td>
+                          <td><strong>{r.name || '-'}</strong></td>
+                          <td style={{ fontFamily: 'var(--font-mono)', fontSize: '12px' }}>{r.mobile || '-'}</td>
+                          <td style={{ fontSize: '11.5px' }}>{r.email || '-'}</td>
+                          <td style={{ fontSize: '11.5px' }}>{[r.company, r.designation].filter(Boolean).join(' • ') || '-'}</td>
+                          <td style={{ fontSize: '11.5px' }}>{[r.taluk, r.district].filter(Boolean).join(', ') || '-'}</td>
+                          <td>{r.category}</td>
+                          <td style={{ fontSize: '10.5px', whiteSpace: 'nowrap' }}>
+                            L:{r.consent_exhibitor ? 'Y' : 'N'} / U:{r.consent_updates ? 'Y' : 'N'}
+                          </td>
+                          <td style={{ fontSize: '11.5px', color: r.status === 'ERROR' ? '#dc2626' : (r.status === 'READY' ? '#059669' : '#b45309') }}>{r.message}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {bulkResult && (
+              <div style={{ background: 'var(--bg-card)', padding: '18px', borderRadius: '16px', border: '1px solid var(--border-color)' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }}>
+                  <h4 style={{ margin: 0, fontSize: '15px' }}>Import Summary — {bulkResult.createdCount} Created, {bulkResult.skippedCount} Skipped</h4>
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ fontSize: '12px' }}
+                      onClick={() => {
+                        const esc = (v) => {
+                          const s = v == null ? '' : String(v);
+                          return (s.includes(',') || s.includes('"') || s.includes('\n')) ? `"${s.replace(/"/g, '""')}"` : s;
+                        };
+                        const lines = [['Row', 'Result', 'Express Code', 'Share PIN', 'Name', 'Mobile', 'Email', 'Category', 'Entry Status', 'Pass URL', 'Note'].join(',')];
+                        for (const x of (bulkResult.imported || [])) {
+                          lines.push([x.rowNum, 'IMPORTED', x.expressCode, x.sharePin, x.name, x.mobile, x.email, x.category, x.entryStatus, x.passUrl, 'OK'].map(esc).join(','));
+                        }
+                        for (const x of (bulkResult.skipped || [])) {
+                          lines.push([x.rowNum, x.status, '', '', x.name, x.mobile, '', '', '', '', x.reason].map(esc).join(','));
+                        }
+                        const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = `bulk-import-results-${activeEvent.slug}.csv`;
+                        a.click();
+                        URL.revokeObjectURL(url);
+                      }}
+                    >
+                      ⬇️ Download Results (CSV)
+                    </button>
+                    <button type="button" className="btn-primary" style={{ fontSize: '12px' }} onClick={() => setTab('analytics')}>
+                      View All Registered Visitors →
+                    </button>
+                  </div>
+                </div>
+                {bulkResult.imported?.length > 0 && (
+                  <div style={{ overflowX: 'auto', maxHeight: '300px', overflowY: 'auto' }}>
+                    <table className="data-table">
+                      <thead>
+                        <tr><th>Code</th><th>PIN</th><th>Name</th><th>Mobile</th><th>Category</th><th>Status</th><th>Pass Link</th></tr>
+                      </thead>
+                      <tbody>
+                        {bulkResult.imported.map(x => (
+                          <tr key={x.expressCode}>
+                            <td><code>{x.expressCode}</code></td>
+                            <td><code>{x.sharePin}</code></td>
+                            <td><strong>{x.name}</strong></td>
+                            <td style={{ fontFamily: 'var(--font-mono)', fontSize: '12px' }}>{x.mobile}</td>
+                            <td>{x.category}</td>
+                            <td><span className="badge badge-approved">{x.entryStatus}</span></td>
+                            <td><a href={x.passUrl} target="_blank" rel="noreferrer" style={{ fontSize: '11.5px', color: '#2563eb' }}>Open Pass ↗</a></td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 
