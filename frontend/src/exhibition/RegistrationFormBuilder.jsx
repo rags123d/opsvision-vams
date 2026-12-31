@@ -39,7 +39,7 @@ function emptyDraft() {
 /**
  * Super Admin Registration Form Builder.
  * Configures mandatory/optional/hidden per page and manages custom fields
- * (text, textarea, number, email, tel, date, checkbox, dropdown).
+ * (text, textarea, number, email, tel, date, checkbox, radio, dropdown).
  */
 export function RegistrationFormBuilder({
   value,
@@ -123,7 +123,8 @@ export function RegistrationFormBuilder({
       setDraftErr('Field label is required.');
       return;
     }
-    const parsedOptions = draft.type === 'dropdown'
+    const needsOptions = draft.type === 'dropdown' || draft.type === 'radio';
+    const parsedOptions = needsOptions
       ? Array.from(new Set(
           String(draft.optionsText || '')
             .split(/\r?\n|,/)
@@ -133,6 +134,10 @@ export function RegistrationFormBuilder({
       : [];
     if (draft.type === 'dropdown' && parsedOptions.length < 1) {
       setDraftErr('Please enter at least 1 option for a dropdown field.');
+      return;
+    }
+    if (draft.type === 'radio' && parsedOptions.length < 2) {
+      setDraftErr('Please enter at least 2 options for a radio button field.');
       return;
     }
 
@@ -185,7 +190,7 @@ export function RegistrationFormBuilder({
         <div>
           <h3 style={{ margin: 0, fontSize: '16px' }}>🧩 Registration Form Customizer</h3>
           <p style={{ margin: '4px 0 0', fontSize: '12px', color: 'var(--text-muted)' }}>
-            Configure which fields are <strong>Mandatory</strong>, <strong>Optional</strong>, or <strong>Hidden</strong> on every registration form — and add custom text, checkbox, dropdown, number, date, or email fields.
+            Configure which fields are <strong>Mandatory</strong>, <strong>Optional</strong>, or <strong>Hidden</strong> on every registration form — and add custom text, checkbox, radio, dropdown, number, date, or email fields.
             {customCount > 0 && <span> &bull; <strong>{customCount}</strong> custom field{customCount > 1 ? 's' : ''}</span>}
           </p>
         </div>
@@ -260,7 +265,7 @@ export function RegistrationFormBuilder({
                   <div style={{ fontSize: '10.5px', color: 'var(--text-muted)' }}>
                     <code>{field.key}</code>
                     {field.labelKn ? ` • ${field.labelKn}` : ''}
-                    {field.type === 'dropdown' && field.options?.length > 0 && (
+                    {(field.type === 'dropdown' || field.type === 'radio') && field.options?.length > 0 && (
                       <span> • {field.options.length} opts</span>
                     )}
                   </div>
@@ -438,20 +443,28 @@ export function RegistrationFormBuilder({
               <label className="form-label">Placeholder / Helper Text</label>
               <input
                 className="form-control"
-                placeholder={draft.type === 'checkbox' ? 'Optional helper description below checkbox' : 'e.g. Enter value...'}
+                placeholder={
+                  draft.type === 'checkbox'
+                    ? 'Optional helper description below checkbox'
+                    : (draft.type === 'radio' ? 'Optional helper description above options' : 'e.g. Enter value...')
+                }
                 value={draft.placeholder}
                 onChange={e => setDraft(p => ({ ...p, placeholder: e.target.value }))}
               />
             </div>
           </div>
 
-          {draft.type === 'dropdown' && (!draft.editingKey || !formConfig.fields.find(f => f.key === draft.editingKey)?.builtIn) && (
+          {(draft.type === 'dropdown' || draft.type === 'radio') && (!draft.editingKey || !formConfig.fields.find(f => f.key === draft.editingKey)?.builtIn) && (
             <div className="form-group">
-              <label className="form-label">Dropdown Options (one per line or comma-separated) *</label>
+              <label className="form-label">
+                {draft.type === 'radio'
+                  ? 'Radio Button Options (one per line or comma-separated, min 2) *'
+                  : 'Dropdown Options (one per line or comma-separated) *'}
+              </label>
               <textarea
                 rows={3}
                 className="form-control"
-                placeholder={'Vegetarian\nNon-Vegetarian\nVegan\nJain'}
+                placeholder={draft.type === 'radio' ? 'Yes\nNo' : 'Vegetarian\nNon-Vegetarian\nVegan\nJain'}
                 value={draft.optionsText}
                 onChange={e => setDraft(p => ({ ...p, optionsText: e.target.value }))}
               />
@@ -517,7 +530,7 @@ export function RegistrationFormBuilder({
               setShowAddForm(true);
             }}
           >
-            ➕ Add New Field (Text / Checkbox / Dropdown)
+            ➕ Add New Field (Text / Checkbox / Radio / Dropdown)
           </button>
           <button
             type="button"

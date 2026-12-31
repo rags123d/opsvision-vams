@@ -14,6 +14,7 @@ export const CUSTOM_FIELD_TYPES = [
   { value: 'tel', label: 'Phone / Mobile' },
   { value: 'date', label: 'Date' },
   { value: 'checkbox', label: 'Checkbox (Yes / No)' },
+  { value: 'radio', label: 'Radio Button (Single choice)' },
   { value: 'dropdown', label: 'Dropdown (Select list)' }
 ];
 
@@ -230,7 +231,7 @@ export function normalizeRegistrationForm(raw) {
     const label = String(f.label || key).trim().slice(0, 80) || key;
     const labelKn = String(f.labelKn || '').trim().slice(0, 120);
     const placeholder = String(f.placeholder || '').trim().slice(0, 120);
-    const options = type === 'dropdown'
+    const options = (type === 'dropdown' || type === 'radio')
       ? Array.from(new Set(
           (Array.isArray(f.options) ? f.options : String(f.options || '').split(/\r?\n|,/))
             .map(o => String(o || '').trim().slice(0, 80))
@@ -324,7 +325,7 @@ export function validateCustomFieldsClient(formConfig, pageKey, customValues = {
     if (f.type === 'number' && Number.isNaN(Number(str))) {
       return `"${label}" must be a valid number.`;
     }
-    if (f.type === 'dropdown' && f.options.length > 0 && !f.options.includes(str)) {
+    if ((f.type === 'dropdown' || f.type === 'radio') && f.options.length > 0 && !f.options.includes(str)) {
       return `Please choose a valid option for "${label}".`;
     }
   }

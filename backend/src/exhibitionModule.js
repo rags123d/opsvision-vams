@@ -168,7 +168,7 @@ function validateAndCollectCustomFields(formConfig, pageKey, body) {
     } else if (f.type === 'number') {
       if (Number.isNaN(Number(str))) return { error: `"${f.label}" must be a valid number.` };
       cleaned[f.key] = str.slice(0, 40);
-    } else if (f.type === 'dropdown') {
+    } else if (f.type === 'dropdown' || f.type === 'radio') {
       if (Array.isArray(f.options) && f.options.length > 0 && !f.options.includes(str)) {
         return { error: `Please select a valid option for "${f.label}".` };
       }

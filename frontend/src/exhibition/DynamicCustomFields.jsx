@@ -1,10 +1,10 @@
-import React from 'react';
+import React, { useId } from 'react';
 import { ClearBtn } from './VisitingCardOcrBar.jsx';
 import { getFieldLabel } from './registrationFormSchema.js';
 
 /**
  * Renders an array of custom registration fields for a given form page.
- * Supports: text, textarea, number, email, tel, date, checkbox, dropdown.
+ * Supports: text, textarea, number, email, tel, date, checkbox, radio, dropdown.
  */
 export function DynamicCustomFields({
   fields = [],
@@ -15,6 +15,7 @@ export function DynamicCustomFields({
   inputStyle,
   compact = false
 }) {
+  const radioScope = useId();
   if (!Array.isArray(fields) || fields.length === 0) return null;
 
   const setVal = (key, val) => {
@@ -82,6 +83,60 @@ export function DynamicCustomFields({
                 value={val ?? ''}
                 onChange={e => setVal(field.key, e.target.value)}
               />
+            </div>
+          );
+        }
+
+        if (field.type === 'radio') {
+          const opts = Array.isArray(field.options) ? field.options : [];
+          const groupName = `custom-radio-${radioScope}-${field.key}`;
+          return (
+            <div key={field.key} className="form-group full-width" role="radiogroup" aria-label={label}>
+              <label className="form-label" style={labelStyle}>
+                {label} {req && <span className="req">*</span>}
+              </label>
+              {ph && (
+                <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginBottom: '6px' }}>
+                  {ph}
+                </div>
+              )}
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: compact ? '6px' : '8px' }}>
+                {opts.map(opt => {
+                  const checked = val === opt;
+                  return (
+                    <label
+                      key={opt}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '7px',
+                        cursor: 'pointer',
+                        fontSize: compact ? '12px' : '13px',
+                        fontWeight: checked ? 700 : 500,
+                        padding: compact ? '6px 10px' : '8px 13px',
+                        borderRadius: '10px',
+                        border: `1.5px solid ${checked ? 'var(--primary, #4f46e5)' : 'var(--border-color)'}`,
+                        background: checked ? 'rgba(79, 70, 229, 0.08)' : 'rgba(248, 250, 252, 0.78)',
+                        color: 'inherit',
+                        margin: 0,
+                        transition: 'border-color 0.15s ease, background 0.15s ease',
+                        ...(labelStyle ? { fontFamily: labelStyle.fontFamily } : {})
+                      }}
+                    >
+                      <input
+                        type="radio"
+                        name={groupName}
+                        value={opt}
+                        required={req}
+                        checked={checked}
+                        onChange={() => setVal(field.key, opt)}
+                        style={{ margin: 0, flexShrink: 0, accentColor: 'var(--primary, #4f46e5)' }}
+                      />
+                      <span>{opt}</span>
+                    </label>
+                  );
+                })}
+              </div>
             </div>
           );
         }
