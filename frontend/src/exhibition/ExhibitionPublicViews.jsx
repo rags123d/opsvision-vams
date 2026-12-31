@@ -12,6 +12,15 @@ import {
 } from './exhibitionI18nVoice.js';
 import { DistrictTalukFields } from './DistrictTalukFields.jsx';
 import { ClearBtn, QuickFillBar } from './VisitingCardOcrBar.jsx';
+import { DynamicCustomFields } from './DynamicCustomFields.jsx';
+import {
+  buildInitialCustomValues,
+  getCustomFieldsForPage,
+  getFieldLabel,
+  getFieldRule,
+  normalizeRegistrationForm,
+  validateCustomFieldsClient
+} from './registrationFormSchema.js';
 
 const INITIAL_PUBLIC_FORM = {
   name: '',
@@ -174,14 +183,46 @@ export function ExhibitionRegisterView({ slug = 'first-circle-expo-2027', isWalk
   const TIMES_FONT = "'Times New Roman', Times, Georgia, serif";
 
   const [form, setForm] = useState(INITIAL_PUBLIC_FORM);
+  const [customValues, setCustomValues] = useState({});
+  const pageKey = isWalkIn ? 'walk_in' : 'pre_reg';
+  const formConfig = normalizeRegistrationForm(event?.registrationForm || null);
+  const nameRule = getFieldRule(formConfig, 'name', pageKey);
+  const mobileRule = getFieldRule(formConfig, 'mobile', pageKey);
+  const emailRule = getFieldRule(formConfig, 'email', pageKey);
+  const categoryRule = getFieldRule(formConfig, 'category', pageKey);
+  const companyRule = getFieldRule(formConfig, 'company', pageKey);
+  const designationRule = getFieldRule(formConfig, 'designation', pageKey);
+  const districtRule = getFieldRule(formConfig, 'district', pageKey);
+  const talukRule = getFieldRule(formConfig, 'taluk', pageKey);
+  const exhConsentRule = getFieldRule(formConfig, 'consent_exhibitor', pageKey);
+  const updConsentRule = getFieldRule(formConfig, 'consent_updates', pageKey);
+  const customFieldsForPage = getCustomFieldsForPage(formConfig, pageKey);
+  const mandatoryCustomFields = customFieldsForPage.filter(f => f.required);
+  const optionalCustomFields = customFieldsForPage.filter(f => !f.required);
+  const hasAnyMandatoryOptional = Boolean(
+    emailRule.required || categoryRule.required || companyRule.required ||
+    designationRule.required || districtRule.required || talukRule.required ||
+    mandatoryCustomFields.length > 0
+  );
+  const hasAnyCollapsibleOptional = Boolean(
+    (emailRule.visible && !emailRule.required) ||
+    (categoryRule.visible && !categoryRule.required) ||
+    (companyRule.visible && !companyRule.required) ||
+    (designationRule.visible && !designationRule.required) ||
+    (districtRule.visible && !districtRule.required) ||
+    (talukRule.visible && !talukRule.required) ||
+    optionalCustomFields.length > 0
+  );
+  const shouldCollapseWalkIn = isWalkIn && formConfig.collapseOptionalOnWalkIn !== false && hasAnyCollapsibleOptional;
 
   const clearPublicForm = useCallback(() => {
     setForm(INITIAL_PUBLIC_FORM);
+    setCustomValues(buildInitialCustomValues(event?.registrationForm || null));
     setVoiceFilledNotice('');
     setMobileHint('');
     setError('');
     setAlreadyRegMsg('');
-  }, []);
+  }, [event?.registrationForm]);
 
   const handleVoicePatch = useCallback((patch) => {
     if (!patch || Object.keys(patch).length === 0) return;
@@ -217,7 +258,11 @@ export function ExhibitionRegisterView({ slug = 'first-circle-expo-2027', isWalk
   useEffect(() => {
     setLoading(true);
     exApi(`/public/event/${encodeURIComponent(slug)}`)
-      .then(ev => { setEvent(ev); setError(''); })
+      .then(ev => {
+        setEvent(ev);
+        setCustomValues(buildInitialCustomValues(ev?.registrationForm || null));
+        setError('');
+      })
       .catch(err => setError(err.message))
       .finally(() => setLoading(false));
   }, [slug]);
@@ -249,8 +294,45 @@ export function ExhibitionRegisterView({ slug = 'first-circle-expo-2027', isWalk
       setError(emailCheck.error);
       return;
     }
+    if (emailRule.required && !emailCheck.email) {
+      setError(`"${getFieldLabel(emailRule.field, lang) || 'Email'}" is required.`);
+      return;
+    }
+    if (categoryRule.required && !String(form.category || '').trim()) {
+      setError(`"${getFieldLabel(categoryRule.field, lang) || 'Category'}" is required.`);
+      return;
+    }
+    if (companyRule.required && !String(form.company || '').trim()) {
+      setError(`"${getFieldLabel(companyRule.field, lang) || 'Company'}" is required.`);
+      return;
+    }
+    if (designationRule.required && !String(form.designation || '').trim()) {
+      setError(`"${getFieldLabel(designationRule.field, lang) || 'Designation'}" is required.`);
+      return;
+    }
+    if (districtRule.required && !String(form.district || '').trim()) {
+      setError(`"${getFieldLabel(districtRule.field, lang) || 'District'}" is required.`);
+      return;
+    }
+    if (talukRule.required && !String(form.taluk || '').trim()) {
+      setError(`"${getFieldLabel(talukRule.field, lang) || 'Taluk'}" is required.`);
+      return;
+    }
+    const customErr = validateCustomFieldsClient(formConfig, pageKey, customValues, lang);
+    if (customErr) {
+      setError(customErr);
+      return;
+    }
     if (!form.consent_entry) {
       setError(tx(lang, 'consentError'));
+      return;
+    }
+    if (exhConsentRule.required && !form.consent_exhibitor) {
+      setError(`Please check "${getFieldLabel(exhConsentRule.field, lang) || 'Exhibitor Lead Share Consent'}".`);
+      return;
+    }
+    if (updConsentRule.required && !form.consent_updates) {
+      setError(`Please check "${getFieldLabel(updConsentRule.field, lang) || 'Future Updates Consent'}".`);
       return;
     }
     setSubmitting(true);
@@ -262,6 +344,8 @@ export function ExhibitionRegisterView({ slug = 'first-circle-expo-2027', isWalk
           name: trimmedName,
           mobile: mobCheck.mobile,
           email: emailCheck.email,
+          custom_fields: customValues,
+          form_page: pageKey,
           eventSlug: slug,
           registration_type: isWalkIn ? 'WALK_IN' : 'PRE_REGISTERED',
           counter_id: isWalkIn ? counterName : null,
@@ -400,160 +484,284 @@ export function ExhibitionRegisterView({ slug = 'first-circle-expo-2027', isWalk
               {error && <div className="alert-box alert-error" style={{ fontSize: '12.5px' }}>{error}</div>}
               {alreadyRegMsg && <div className="alert-box" style={{ background: 'var(--warning-light)', color: '#92400e', border: '1px solid var(--warning-border)', fontSize: '12.5px' }}>{alreadyRegMsg}</div>}
 
-              {/* Prominent Name & Phone Fields (Larger Times New Roman) */}
+              {/* Dynamic Field Ordering matching Master Data Registration Form Builder */}
               <div className="form-grid">
-                <div className="form-group">
-                  <label className="form-label" style={{ fontSize: '15.5px', fontWeight: 700, color: '#0f172a', fontFamily: TIMES_FONT, display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                    <span>{tx(lang, 'fullName')} <span className="req">*</span></span>
-                    {form.name.length >= 25 && (
-                      <span style={{ fontSize: '11px', fontWeight: 600, color: form.name.length >= 35 ? '#b91c1c' : '#64748b', fontFamily: 'system-ui, sans-serif' }}>
-                        {form.name.length}/35
-                      </span>
-                    )}
-                  </label>
-                  <div style={{ display: 'flex', gap: '6px' }}>
-                    <input
-                      required
-                      maxLength={35}
-                      className="form-control"
-                      style={{ fontSize: '18px', fontWeight: 700, padding: '11px 14px', minHeight: '48px', fontFamily: TIMES_FONT, background: 'rgba(255,255,255,0.72)' }}
-                      placeholder={tx(lang, 'fullNamePh')}
-                      value={form.name}
-                      onChange={e => setForm(p => ({ ...p, name: e.target.value.slice(0, 35) }))}
-                    />
-                    <ClearBtn visible={Boolean(form.name)} onClick={() => setForm(p => ({ ...p, name: '' }))} />
-                    {voice.isSupported && (
-                      <button type="button" className="btn-secondary" title="Voice input Name" style={{ padding: '0 12px', flexShrink: 0 }} onClick={() => voice.listeningField === 'name' ? voice.stopListening() : voice.startListening('name')}>
-                        {voice.listeningField === 'name' ? '🔴' : '🎤'}
-                      </button>
-                    )}
-                  </div>
-                </div>
-                <div className="form-group">
-                  <label className="form-label" style={{ fontSize: '15.5px', fontWeight: 700, color: '#0f172a', fontFamily: TIMES_FONT }}>
-                    {tx(lang, 'mobileLabel')} <span className="req">*</span>
-                  </label>
-                  <div style={{ display: 'flex', gap: '6px' }}>
-                    <input
-                      required
-                      type="tel"
-                      inputMode="numeric"
-                      maxLength={10}
-                      className="form-control"
-                      style={{ fontSize: '18px', fontWeight: 700, padding: '11px 14px', minHeight: '48px', letterSpacing: '0.6px', fontFamily: TIMES_FONT, background: 'rgba(255,255,255,0.72)' }}
-                      placeholder={tx(lang, 'mobilePh')}
-                      value={form.mobile}
-                      onPaste={e => {
-                        const pasted = e.clipboardData?.getData('text') || '';
-                        if (/^\s*(\+\s*91|0091|91[\s\-]?[6-9])/.test(pasted)) {
-                          const res = validateIndianMobileClient(pasted, { required: false });
-                          if (res.mobile && res.strippedPrefix) {
-                            e.preventDefault();
-                            setForm(p => ({ ...p, mobile: res.mobile }));
-                            setMobileHint('Removed +91 prefix — 10-digit Indian mobile kept.');
-                          }
-                        }
-                      }}
-                      onChange={e => {
-                        const raw = e.target.value;
-                        if (/^\s*\+\s*91/.test(raw) || raw.replace(/\D/g, '').length === 12 && raw.replace(/\D/g, '').startsWith('91')) {
-                          const digits = raw.replace(/\D/g, '');
-                          const stripped = digits.startsWith('91') ? digits.slice(2, 12) : digits.slice(0, 10);
-                          setForm(p => ({ ...p, mobile: stripped }));
-                          setMobileHint('Do not include +91 — enter your 10-digit mobile number.');
-                          return;
-                        }
-                        const digits = raw.replace(/\D/g, '').slice(0, 10);
-                        if (digits && /^0+$/.test(digits)) {
-                          setMobileHint('Invalid mobile number: zeros (like 0000000000) are not allowed.');
-                        } else if (digits.length >= 1 && !/^[6-9]/.test(digits)) {
-                          setMobileHint('Indian mobile numbers must start with 6, 7, 8, or 9.');
-                        } else if (/^(\d)\1{5,}$/.test(digits)) {
-                          setMobileHint('Dummy repeated digits are not allowed.');
-                        } else {
-                          setMobileHint('');
-                        }
-                        setForm(p => ({ ...p, mobile: digits }));
-                      }}
-                    />
-                    <ClearBtn visible={Boolean(form.mobile)} onClick={() => { setForm(p => ({ ...p, mobile: '' })); setMobileHint(''); }} />
-                    {voice.isSupported && (
-                      <button type="button" className="btn-secondary" title="Voice input Mobile" style={{ padding: '0 12px', flexShrink: 0 }} onClick={() => voice.listeningField === 'mobile' ? voice.stopListening() : voice.startListening('mobile')}>
-                        {voice.listeningField === 'mobile' ? '🔴' : '🎤'}
-                      </button>
-                    )}
-                  </div>
-                  {mobileHint && (
-                    <div style={{ fontSize: '11px', color: '#b45309', fontWeight: 700, marginTop: '3px', fontFamily: 'system-ui, sans-serif' }}>
-                      ⚠️ {mobileHint}
-                    </div>
-                  )}
-                </div>
-                <div className="form-group full-width">
-                  <QuickFillBar
-                    lang={lang}
-                    voice={voice}
-                    voiceNotice={voiceFilledNotice}
-                    onSelectAltName={alt => setForm(p => ({ ...p, name: String(alt || '').slice(0, 35) }))}
-                    onCardFill={handleCardOcrPatch}
-                    onClear={clearPublicForm}
-                    fontFamily={TIMES_FONT}
-                  />
-                </div>
-                {isWalkIn && !showOptionalWalkIn && (
-                  <div className="form-group full-width">
-                    <button type="button" className="btn-secondary" style={{ fontSize: '12px', padding: '6px 12px', fontFamily: TIMES_FONT }} onClick={() => setShowOptionalWalkIn(true)}>
-                      {tx(lang, 'addOptionalBtn')}
-                    </button>
-                  </div>
-                )}
-                {showOptionalWalkIn && (
-                  <>
-                    <div className="form-group">
-                      <label className="form-label" style={{ fontSize: '13.5px', fontFamily: TIMES_FONT }}>{tx(lang, 'emailLabel')}</label>
-                      <div style={{ display: 'flex', gap: '6px' }}>
-                        <input type="email" className="form-control" style={{ fontSize: '14.5px', fontFamily: TIMES_FONT, background: 'rgba(255,255,255,0.72)' }} placeholder={tx(lang, 'emailPh')} value={form.email} onChange={e => setForm(p => ({ ...p, email: e.target.value }))} />
-                        <ClearBtn visible={Boolean(form.email)} onClick={() => setForm(p => ({ ...p, email: '' }))} />
+                {(() => {
+                  const showAll = !shouldCollapseWalkIn || showOptionalWalkIn;
+                  const pubLabelStyle = { fontSize: '13.5px', fontFamily: TIMES_FONT };
+                  const pubInputStyle = { fontSize: '14.5px', fontFamily: TIMES_FONT, background: 'rgba(255,255,255,0.72)' };
+                  const CONSENT_KEYS = new Set(['consent_entry', 'consent_exhibitor', 'consent_updates']);
+                  const orderedFields = formConfig.fields.filter(f => {
+                    if (CONSENT_KEYS.has(f.key)) return false;
+                    const pr = f.pages?.[pageKey];
+                    if (!pr?.visible) return false;
+                    if (!showAll && !pr.required) return false;
+                    return true;
+                  });
+                  const hasHiddenOptional = shouldCollapseWalkIn && !showOptionalWalkIn;
+                  const districtVisibleHere = orderedFields.some(f => f.key === 'district');
+
+                  const renderOneField = (field) => {
+                    const req = Boolean(field.pages?.[pageKey]?.required);
+                    const key = field.key;
+                    if (key === 'name') {
+                      return (
+                        <div key={key} className="form-group">
+                          <label className="form-label" style={{ fontSize: '15.5px', fontWeight: 700, color: '#0f172a', fontFamily: TIMES_FONT, display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+                            <span>{lang === 'kn' ? (field.labelKn || tx(lang, 'fullName')) : (field.label || tx(lang, 'fullName'))} <span className="req">*</span></span>
+                            {form.name.length >= 25 && (
+                              <span style={{ fontSize: '11px', fontWeight: 600, color: form.name.length >= 35 ? '#b91c1c' : '#64748b', fontFamily: 'system-ui, sans-serif' }}>
+                                {form.name.length}/35
+                              </span>
+                            )}
+                          </label>
+                          <div style={{ display: 'flex', gap: '6px' }}>
+                            <input
+                              required
+                              maxLength={35}
+                              className="form-control"
+                              style={{ fontSize: '18px', fontWeight: 700, padding: '11px 14px', minHeight: '48px', fontFamily: TIMES_FONT, background: 'rgba(255,255,255,0.72)' }}
+                              placeholder={field.placeholder || tx(lang, 'fullNamePh')}
+                              value={form.name}
+                              onChange={e => setForm(p => ({ ...p, name: e.target.value.slice(0, 35) }))}
+                            />
+                            <ClearBtn visible={Boolean(form.name)} onClick={() => setForm(p => ({ ...p, name: '' }))} />
+                            {voice.isSupported && (
+                              <button type="button" className="btn-secondary" title="Voice input Name" style={{ padding: '0 12px', flexShrink: 0 }} onClick={() => voice.listeningField === 'name' ? voice.stopListening() : voice.startListening('name')}>
+                                {voice.listeningField === 'name' ? '🔴' : '🎤'}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    }
+                    if (key === 'mobile') {
+                      return (
+                        <div key={key} className="form-group">
+                          <label className="form-label" style={{ fontSize: '15.5px', fontWeight: 700, color: '#0f172a', fontFamily: TIMES_FONT }}>
+                            {lang === 'kn' ? (field.labelKn || tx(lang, 'mobileLabel')) : (field.label || tx(lang, 'mobileLabel'))} <span className="req">*</span>
+                          </label>
+                          <div style={{ display: 'flex', gap: '6px' }}>
+                            <input
+                              required
+                              type="tel"
+                              inputMode="numeric"
+                              maxLength={10}
+                              className="form-control"
+                              style={{ fontSize: '18px', fontWeight: 700, padding: '11px 14px', minHeight: '48px', letterSpacing: '0.6px', fontFamily: TIMES_FONT, background: 'rgba(255,255,255,0.72)' }}
+                              placeholder={field.placeholder || tx(lang, 'mobilePh')}
+                              value={form.mobile}
+                              onPaste={e => {
+                                const pasted = e.clipboardData?.getData('text') || '';
+                                if (/^\s*(\+\s*91|0091|91[\s\-]?[6-9])/.test(pasted)) {
+                                  const res = validateIndianMobileClient(pasted, { required: false });
+                                  if (res.mobile && res.strippedPrefix) {
+                                    e.preventDefault();
+                                    setForm(p => ({ ...p, mobile: res.mobile }));
+                                    setMobileHint('Removed +91 prefix — 10-digit Indian mobile kept.');
+                                  }
+                                }
+                              }}
+                              onChange={e => {
+                                const raw = e.target.value;
+                                if (/^\s*\+\s*91/.test(raw) || raw.replace(/\D/g, '').length === 12 && raw.replace(/\D/g, '').startsWith('91')) {
+                                  const digits = raw.replace(/\D/g, '');
+                                  const stripped = digits.startsWith('91') ? digits.slice(2, 12) : digits.slice(0, 10);
+                                  setForm(p => ({ ...p, mobile: stripped }));
+                                  setMobileHint('Do not include +91 — enter your 10-digit mobile number.');
+                                  return;
+                                }
+                                const digits = raw.replace(/\D/g, '').slice(0, 10);
+                                if (digits && /^0+$/.test(digits)) {
+                                  setMobileHint('Invalid mobile number: zeros (like 0000000000) are not allowed.');
+                                } else if (digits.length >= 1 && !/^[6-9]/.test(digits)) {
+                                  setMobileHint('Indian mobile numbers must start with 6, 7, 8, or 9.');
+                                } else if (/^(\d)\1{5,}$/.test(digits)) {
+                                  setMobileHint('Dummy repeated digits are not allowed.');
+                                } else {
+                                  setMobileHint('');
+                                }
+                                setForm(p => ({ ...p, mobile: digits }));
+                              }}
+                            />
+                            <ClearBtn visible={Boolean(form.mobile)} onClick={() => { setForm(p => ({ ...p, mobile: '' })); setMobileHint(''); }} />
+                            {voice.isSupported && (
+                              <button type="button" className="btn-secondary" title="Voice input Mobile" style={{ padding: '0 12px', flexShrink: 0 }} onClick={() => voice.listeningField === 'mobile' ? voice.stopListening() : voice.startListening('mobile')}>
+                                {voice.listeningField === 'mobile' ? '🔴' : '🎤'}
+                              </button>
+                            )}
+                          </div>
+                          {mobileHint && (
+                            <div style={{ fontSize: '11px', color: '#b45309', fontWeight: 700, marginTop: '3px', fontFamily: 'system-ui, sans-serif' }}>
+                              ⚠️ {mobileHint}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    }
+                    if (key === 'email') {
+                      return (
+                        <div key={key} className="form-group">
+                          <label className="form-label" style={pubLabelStyle}>
+                            {getFieldLabel(field, lang) || tx(lang, 'emailLabel')} {req && <span className="req">*</span>}
+                          </label>
+                          <div style={{ display: 'flex', gap: '6px' }}>
+                            <input type="email" required={req} className="form-control" style={pubInputStyle} placeholder={field.placeholder || tx(lang, 'emailPh')} value={form.email} onChange={e => setForm(p => ({ ...p, email: e.target.value }))} />
+                            <ClearBtn visible={Boolean(form.email)} onClick={() => setForm(p => ({ ...p, email: '' }))} />
+                          </div>
+                        </div>
+                      );
+                    }
+                    if (key === 'category') {
+                      return (
+                        <div key={key} className="form-group">
+                          <label className="form-label" style={pubLabelStyle}>
+                            {getFieldLabel(field, lang) || tx(lang, 'categoryLabel')} {req && <span className="req">*</span>}
+                          </label>
+                          <select required={req} className="form-control" style={pubInputStyle} value={form.category} onChange={e => setForm(p => ({ ...p, category: e.target.value }))}>
+                            {(event?.categories || ['GENERAL', 'FARMER', 'TRADE_BUYER', 'SPEAKER', 'MEDIA']).filter(c => c !== 'VIP' && c !== 'DELEGATE').map(c => (
+                              <option key={c} value={c}>{CATEGORY_LABELS_I18N[c]?.[lang] || c.replace('_', ' ')}</option>
+                            ))}
+                          </select>
+                        </div>
+                      );
+                    }
+                    if (key === 'company') {
+                      return (
+                        <div key={key} className="form-group">
+                          <label className="form-label" style={pubLabelStyle}>
+                            {getFieldLabel(field, lang) || tx(lang, 'companyLabel')} {req && <span className="req">*</span>}
+                          </label>
+                          <div style={{ display: 'flex', gap: '6px' }}>
+                            <input required={req} className="form-control" style={pubInputStyle} placeholder={field.placeholder || tx(lang, 'companyPh')} value={form.company} onChange={e => setForm(p => ({ ...p, company: e.target.value }))} />
+                            <ClearBtn visible={Boolean(form.company)} onClick={() => setForm(p => ({ ...p, company: '' }))} />
+                            {voice.isSupported && (
+                              <button type="button" className="btn-secondary" title="Voice input Company" style={{ padding: '0 10px', flexShrink: 0 }} onClick={() => voice.listeningField === 'company' ? voice.stopListening() : voice.startListening('company')}>
+                                {voice.listeningField === 'company' ? '🔴' : '🎤'}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    }
+                    if (key === 'designation') {
+                      return (
+                        <div key={key} className="form-group">
+                          <label className="form-label" style={pubLabelStyle}>
+                            {getFieldLabel(field, lang) || tx(lang, 'designationLabel')} {req && <span className="req">*</span>}
+                          </label>
+                          <div style={{ display: 'flex', gap: '6px' }}>
+                            <input required={req} className="form-control" style={pubInputStyle} placeholder={field.placeholder || tx(lang, 'designationPh')} value={form.designation} onChange={e => setForm(p => ({ ...p, designation: e.target.value }))} />
+                            <ClearBtn visible={Boolean(form.designation)} onClick={() => setForm(p => ({ ...p, designation: '' }))} />
+                          </div>
+                        </div>
+                      );
+                    }
+                    if (key === 'district') {
+                      return (
+                        <DistrictTalukFields
+                          key={key}
+                          lang={lang}
+                          district={form.district}
+                          taluk={form.taluk}
+                          showDistrict
+                          showTaluk={false}
+                          hasDistrictField
+                          requireDistrict={req}
+                          onChangeDistrict={district => setForm(p => ({ ...p, district }))}
+                          onChangeTaluk={taluk => setForm(p => ({ ...p, taluk }))}
+                          labelStyle={pubLabelStyle}
+                          inputStyle={pubInputStyle}
+                        />
+                      );
+                    }
+                    if (key === 'taluk') {
+                      return (
+                        <DistrictTalukFields
+                          key={key}
+                          lang={lang}
+                          district={form.district}
+                          taluk={form.taluk}
+                          showDistrict={false}
+                          showTaluk
+                          hasDistrictField={districtVisibleHere || districtRule.visible}
+                          requireTaluk={req}
+                          onChangeDistrict={district => setForm(p => ({ ...p, district }))}
+                          onChangeTaluk={taluk => setForm(p => ({ ...p, taluk }))}
+                          labelStyle={pubLabelStyle}
+                          inputStyle={pubInputStyle}
+                        />
+                      );
+                    }
+                    if (!field.builtIn) {
+                      return (
+                        <DynamicCustomFields
+                          key={key}
+                          fields={[{ ...field, required: req }]}
+                          values={customValues}
+                          onChange={setCustomValues}
+                          lang={lang}
+                          labelStyle={pubLabelStyle}
+                          inputStyle={pubInputStyle}
+                        />
+                      );
+                    }
+                    return null;
+                  };
+
+                  const quickFillInsertAfterIdx = (() => {
+                    const mIdx = orderedFields.findIndex(f => f.key === 'mobile');
+                    if (mIdx >= 0) return mIdx;
+                    const nIdx = orderedFields.findIndex(f => f.key === 'name');
+                    if (nIdx >= 0) return nIdx;
+                    return -1;
+                  })();
+
+                  const elements = [];
+                  if (quickFillInsertAfterIdx === -1) {
+                    elements.push(
+                      <div key="__quickfill__" className="form-group full-width">
+                        <QuickFillBar
+                          lang={lang}
+                          voice={voice}
+                          voiceNotice={voiceFilledNotice}
+                          onSelectAltName={alt => setForm(p => ({ ...p, name: String(alt || '').slice(0, 35) }))}
+                          onCardFill={handleCardOcrPatch}
+                          onClear={clearPublicForm}
+                          fontFamily={TIMES_FONT}
+                        />
                       </div>
-                    </div>
-                    <div className="form-group">
-                      <label className="form-label" style={{ fontSize: '13.5px', fontFamily: TIMES_FONT }}>{tx(lang, 'categoryLabel')}</label>
-                      <select className="form-control" style={{ fontSize: '14.5px', fontFamily: TIMES_FONT, background: 'rgba(255,255,255,0.72)' }} value={form.category} onChange={e => setForm(p => ({ ...p, category: e.target.value }))}>
-                        {(event?.categories || ['GENERAL', 'FARMER', 'TRADE_BUYER', 'SPEAKER', 'MEDIA']).filter(c => c !== 'VIP' && c !== 'DELEGATE').map(c => (
-                          <option key={c} value={c}>{CATEGORY_LABELS_I18N[c]?.[lang] || c.replace('_', ' ')}</option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="form-group">
-                      <label className="form-label" style={{ fontSize: '13.5px', fontFamily: TIMES_FONT }}>{tx(lang, 'companyLabel')}</label>
-                      <div style={{ display: 'flex', gap: '6px' }}>
-                        <input className="form-control" style={{ fontSize: '14.5px', fontFamily: TIMES_FONT, background: 'rgba(255,255,255,0.72)' }} placeholder={tx(lang, 'companyPh')} value={form.company} onChange={e => setForm(p => ({ ...p, company: e.target.value }))} />
-                        <ClearBtn visible={Boolean(form.company)} onClick={() => setForm(p => ({ ...p, company: '' }))} />
-                        {voice.isSupported && (
-                          <button type="button" className="btn-secondary" title="Voice input Company" style={{ padding: '0 10px', flexShrink: 0 }} onClick={() => voice.listeningField === 'company' ? voice.stopListening() : voice.startListening('company')}>
-                            {voice.listeningField === 'company' ? '🔴' : '🎤'}
-                          </button>
-                        )}
+                    );
+                  }
+                  orderedFields.forEach((field, idx) => {
+                    elements.push(renderOneField(field));
+                    if (idx === quickFillInsertAfterIdx) {
+                      elements.push(
+                        <div key="__quickfill__" className="form-group full-width">
+                          <QuickFillBar
+                            lang={lang}
+                            voice={voice}
+                            voiceNotice={voiceFilledNotice}
+                            onSelectAltName={alt => setForm(p => ({ ...p, name: String(alt || '').slice(0, 35) }))}
+                            onCardFill={handleCardOcrPatch}
+                            onClear={clearPublicForm}
+                            fontFamily={TIMES_FONT}
+                          />
+                        </div>
+                      );
+                    }
+                  });
+                  if (hasHiddenOptional) {
+                    elements.push(
+                      <div key="__show_opt__" className="form-group full-width">
+                        <button type="button" className="btn-secondary" style={{ fontSize: '12px', padding: '6px 12px', fontFamily: TIMES_FONT }} onClick={() => setShowOptionalWalkIn(true)}>
+                          {tx(lang, 'addOptionalBtn')}
+                        </button>
                       </div>
-                    </div>
-                    <div className="form-group">
-                      <label className="form-label" style={{ fontSize: '13.5px', fontFamily: TIMES_FONT }}>{tx(lang, 'designationLabel')}</label>
-                      <div style={{ display: 'flex', gap: '6px' }}>
-                        <input className="form-control" style={{ fontSize: '14.5px', fontFamily: TIMES_FONT, background: 'rgba(255,255,255,0.72)' }} placeholder={tx(lang, 'designationPh')} value={form.designation} onChange={e => setForm(p => ({ ...p, designation: e.target.value }))} />
-                        <ClearBtn visible={Boolean(form.designation)} onClick={() => setForm(p => ({ ...p, designation: '' }))} />
-                      </div>
-                    </div>
-                    <DistrictTalukFields
-                      lang={lang}
-                      district={form.district}
-                      taluk={form.taluk}
-                      onChangeDistrict={district => setForm(p => ({ ...p, district }))}
-                      onChangeTaluk={taluk => setForm(p => ({ ...p, taluk }))}
-                      labelStyle={{ fontSize: '13.5px', fontFamily: TIMES_FONT }}
-                      inputStyle={{ fontSize: '14.5px', fontFamily: TIMES_FONT, background: 'rgba(255,255,255,0.72)' }}
-                    />
-                  </>
-                )}
+                    );
+                  }
+                  return elements;
+                })()}
               </div>
 
               {/* Uncluttered Compact DPDP Consent + Separate Terms & Preferences Link */}
@@ -584,6 +792,18 @@ export function ExhibitionRegisterView({ slug = 'first-circle-expo-2027', isWalk
                     ⚙️ {tx(lang, 'consentPrefsLink')} {form.consent_exhibitor ? (lang === 'kn' ? '(ಹಂಚಿಕೆ: ON)' : '(Sharing: ON)') : ''}
                   </button>
                 </div>
+                {exhConsentRule.visible && exhConsentRule.required && (
+                  <label style={{ display: 'flex', gap: '8px', alignItems: 'flex-start', cursor: 'pointer', marginTop: '8px', paddingTop: '8px', borderTop: '1px dashed #cbd5e1' }}>
+                    <input type="checkbox" checked={form.consent_exhibitor} onChange={e => setForm(p => ({ ...p, consent_exhibitor: e.target.checked }))} style={{ marginTop: '3px', flexShrink: 0 }} />
+                    <span>{getFieldLabel(exhConsentRule.field, lang) || tx(lang, 'consentExhibitorPre')} <span className="req">*</span></span>
+                  </label>
+                )}
+                {updConsentRule.visible && updConsentRule.required && (
+                  <label style={{ display: 'flex', gap: '8px', alignItems: 'flex-start', cursor: 'pointer', marginTop: '8px', paddingTop: '8px', borderTop: '1px dashed #cbd5e1' }}>
+                    <input type="checkbox" checked={form.consent_updates} onChange={e => setForm(p => ({ ...p, consent_updates: e.target.checked }))} style={{ marginTop: '3px', flexShrink: 0 }} />
+                    <span>{getFieldLabel(updConsentRule.field, lang) || tx(lang, 'consentUpdatesPre')} <span className="req">*</span></span>
+                  </label>
+                )}
               </div>
 
               <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
@@ -626,14 +846,18 @@ export function ExhibitionRegisterView({ slug = 'first-circle-expo-2027', isWalk
                   <input type="checkbox" checked={form.consent_entry} onChange={e => setForm(p => ({ ...p, consent_entry: e.target.checked }))} style={{ marginTop: '3px' }} />
                   <span><strong>{tx(lang, 'consentEntryPre')}</strong> {tx(lang, 'consentEntryBody', { org: event?.organizer_name || 'First Circle' })}</span>
                 </label>
-                <label style={{ display: 'flex', gap: '8px', alignItems: 'flex-start', cursor: 'pointer', background: '#f8fafc', padding: '9px 10px', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
-                  <input type="checkbox" checked={form.consent_exhibitor} onChange={e => setForm(p => ({ ...p, consent_exhibitor: e.target.checked }))} style={{ marginTop: '3px' }} />
-                  <span><strong>{tx(lang, 'consentExhibitorPre')}</strong> {tx(lang, 'consentExhibitorBody')}</span>
-                </label>
-                <label style={{ display: 'flex', gap: '8px', alignItems: 'flex-start', cursor: 'pointer', background: '#f8fafc', padding: '9px 10px', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
-                  <input type="checkbox" checked={form.consent_updates} onChange={e => setForm(p => ({ ...p, consent_updates: e.target.checked }))} style={{ marginTop: '3px' }} />
-                  <span><strong>{tx(lang, 'consentUpdatesPre')}</strong> {tx(lang, 'consentUpdatesBody', { org: event?.organizer_name || 'First Circle' })}</span>
-                </label>
+                {exhConsentRule.visible && (
+                  <label style={{ display: 'flex', gap: '8px', alignItems: 'flex-start', cursor: 'pointer', background: '#f8fafc', padding: '9px 10px', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
+                    <input type="checkbox" checked={form.consent_exhibitor} onChange={e => setForm(p => ({ ...p, consent_exhibitor: e.target.checked }))} style={{ marginTop: '3px' }} />
+                    <span><strong>{tx(lang, 'consentExhibitorPre')}{exhConsentRule.required ? ' *' : ''}</strong> {tx(lang, 'consentExhibitorBody')}</span>
+                  </label>
+                )}
+                {updConsentRule.visible && (
+                  <label style={{ display: 'flex', gap: '8px', alignItems: 'flex-start', cursor: 'pointer', background: '#f8fafc', padding: '9px 10px', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
+                    <input type="checkbox" checked={form.consent_updates} onChange={e => setForm(p => ({ ...p, consent_updates: e.target.checked }))} style={{ marginTop: '3px' }} />
+                    <span><strong>{tx(lang, 'consentUpdatesPre')}{updConsentRule.required ? ' *' : ''}</strong> {tx(lang, 'consentUpdatesBody', { org: event?.organizer_name || 'First Circle' })}</span>
+                  </label>
+                )}
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', paddingTop: '6px' }}>
@@ -688,6 +912,7 @@ export function DigitalSmartPassView({ passToken, justCheckedIn = false, initial
   const [waNotice, setWaNotice] = useState('');
 
   const [editForm, setEditForm] = useState({ name: '', email: '', company: '', designation: '', district: '', taluk: '' });
+  const [editCustomValues, setEditCustomValues] = useState({});
   const [grievanceForm, setGrievanceForm] = useState({ category: 'CONSENT_OR_PRIVACY', description: '' });
   const [grievanceRef, setGrievanceRef] = useState('');
 
@@ -706,6 +931,7 @@ export function DigitalSmartPassView({ passToken, justCheckedIn = false, initial
         district: res.visitor.district || '',
         taluk: res.visitor.taluk || ''
       });
+      setEditCustomValues(res.visitor.customFields || {});
     } catch (e) {
       const cached = loadOfflinePass();
       if (cached && (cached.passToken === passToken || cached.visitor?.passToken === passToken)) {
@@ -1095,60 +1321,155 @@ export function DigitalSmartPassView({ passToken, justCheckedIn = false, initial
                 </div>
 
                 {/* Right to Correction */}
-                {!v.dpdpErased && (
-                  <div style={{ border: '1px solid var(--border-color)', borderRadius: '12px', padding: '14px' }}>
-                    <h4 style={{ margin: '0 0 10px', fontSize: '14px' }}>{tx(lang, 'correctionTitle')}</h4>
-                    <div className="form-grid">
-                      <div className="form-group">
-                        <label className="form-label">{tx(lang, 'fullName')}</label>
-                        <input maxLength={35} className="form-control" value={editForm.name} onChange={e => setEditForm(p => ({ ...p, name: e.target.value.slice(0, 35) }))} />
+                {!v.dpdpErased && (() => {
+                  const corrCfg = normalizeRegistrationForm(data?.event?.registrationForm || null);
+                  const cEmail = getFieldRule(corrCfg, 'email', 'dpdp_correction');
+                  const cCompany = getFieldRule(corrCfg, 'company', 'dpdp_correction');
+                  const cDesig = getFieldRule(corrCfg, 'designation', 'dpdp_correction');
+                  const cDistrict = getFieldRule(corrCfg, 'district', 'dpdp_correction');
+                  const cTaluk = getFieldRule(corrCfg, 'taluk', 'dpdp_correction');
+                  const cCustom = getCustomFieldsForPage(corrCfg, 'dpdp_correction');
+                  return (
+                    <div style={{ border: '1px solid var(--border-color)', borderRadius: '12px', padding: '14px' }}>
+                      <h4 style={{ margin: '0 0 10px', fontSize: '14px' }}>{tx(lang, 'correctionTitle')}</h4>
+                      <div className="form-grid">
+                        {(() => {
+                          const orderedCorr = corrCfg.fields.filter(f => f.pages?.dpdp_correction?.visible);
+                          const hasDistrictCorr = orderedCorr.some(f => f.key === 'district');
+                          return orderedCorr.map(field => {
+                            const req = Boolean(field.pages?.dpdp_correction?.required);
+                            const key = field.key;
+                            if (key === 'name') {
+                              return (
+                                <div key={key} className="form-group">
+                                  <label className="form-label">{getFieldLabel(field, lang) || tx(lang, 'fullName')} <span className="req">*</span></label>
+                                  <input maxLength={35} className="form-control" value={editForm.name} onChange={e => setEditForm(p => ({ ...p, name: e.target.value.slice(0, 35) }))} />
+                                </div>
+                              );
+                            }
+                            if (key === 'email') {
+                              return (
+                                <div key={key} className="form-group">
+                                  <label className="form-label">{getFieldLabel(field, lang) || tx(lang, 'emailLabel')} {req && <span className="req">*</span>}</label>
+                                  <input type="email" className="form-control" value={editForm.email} onChange={e => setEditForm(p => ({ ...p, email: e.target.value }))} />
+                                </div>
+                              );
+                            }
+                            if (key === 'company') {
+                              return (
+                                <div key={key} className="form-group">
+                                  <label className="form-label">{getFieldLabel(field, lang) || tx(lang, 'companyLabel')} {req && <span className="req">*</span>}</label>
+                                  <input className="form-control" value={editForm.company} onChange={e => setEditForm(p => ({ ...p, company: e.target.value }))} />
+                                </div>
+                              );
+                            }
+                            if (key === 'designation') {
+                              return (
+                                <div key={key} className="form-group">
+                                  <label className="form-label">{getFieldLabel(field, lang) || tx(lang, 'designationLabel')} {req && <span className="req">*</span>}</label>
+                                  <input className="form-control" value={editForm.designation} onChange={e => setEditForm(p => ({ ...p, designation: e.target.value }))} />
+                                </div>
+                              );
+                            }
+                            if (key === 'district') {
+                              return (
+                                <DistrictTalukFields
+                                  key={key}
+                                  lang={lang}
+                                  district={editForm.district}
+                                  taluk={editForm.taluk}
+                                  showDistrict
+                                  showTaluk={false}
+                                  hasDistrictField
+                                  requireDistrict={req}
+                                  onChangeDistrict={district => setEditForm(p => ({ ...p, district }))}
+                                  onChangeTaluk={taluk => setEditForm(p => ({ ...p, taluk }))}
+                                />
+                              );
+                            }
+                            if (key === 'taluk') {
+                              return (
+                                <DistrictTalukFields
+                                  key={key}
+                                  lang={lang}
+                                  district={editForm.district}
+                                  taluk={editForm.taluk}
+                                  showDistrict={false}
+                                  showTaluk
+                                  hasDistrictField={hasDistrictCorr}
+                                  requireTaluk={req}
+                                  onChangeDistrict={district => setEditForm(p => ({ ...p, district }))}
+                                  onChangeTaluk={taluk => setEditForm(p => ({ ...p, taluk }))}
+                                />
+                              );
+                            }
+                            if (!field.builtIn) {
+                              return (
+                                <DynamicCustomFields
+                                  key={key}
+                                  fields={[{ ...field, required: req }]}
+                                  values={editCustomValues}
+                                  onChange={setEditCustomValues}
+                                  lang={lang}
+                                />
+                              );
+                            }
+                            return null;
+                          });
+                        })()}
                       </div>
-                      <div className="form-group">
-                        <label className="form-label">{tx(lang, 'emailLabel')}</label>
-                        <input type="email" className="form-control" value={editForm.email} onChange={e => setEditForm(p => ({ ...p, email: e.target.value }))} />
-                      </div>
-                      <div className="form-group">
-                        <label className="form-label">{tx(lang, 'companyLabel')}</label>
-                        <input className="form-control" value={editForm.company} onChange={e => setEditForm(p => ({ ...p, company: e.target.value }))} />
-                      </div>
-                      <div className="form-group">
-                        <label className="form-label">{tx(lang, 'designationLabel')}</label>
-                        <input className="form-control" value={editForm.designation} onChange={e => setEditForm(p => ({ ...p, designation: e.target.value }))} />
-                      </div>
-                      <DistrictTalukFields
-                        lang={lang}
-                        district={editForm.district}
-                        taluk={editForm.taluk}
-                        onChangeDistrict={district => setEditForm(p => ({ ...p, district }))}
-                        onChangeTaluk={taluk => setEditForm(p => ({ ...p, taluk }))}
-                      />
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        style={{ marginTop: '10px' }}
+                        onClick={() => {
+                          const trimmedEditName = String(editForm.name || '').trim();
+                          if (!trimmedEditName) {
+                            setErr('Full name cannot be empty.');
+                            return;
+                          }
+                          if (trimmedEditName.length > 35) {
+                            setErr('Full name must be 35 characters or fewer.');
+                            return;
+                          }
+                          const emailCheck = validateEmailClient(editForm.email);
+                          if (emailCheck.error) {
+                            setErr(emailCheck.error);
+                            return;
+                          }
+                          if (cEmail.required && !emailCheck.email) {
+                            setErr(`"${getFieldLabel(cEmail.field, lang) || 'Email'}" is required.`);
+                            return;
+                          }
+                          if (cCompany.required && !String(editForm.company || '').trim()) {
+                            setErr(`"${getFieldLabel(cCompany.field, lang) || 'Company'}" is required.`);
+                            return;
+                          }
+                          if (cDesig.required && !String(editForm.designation || '').trim()) {
+                            setErr(`"${getFieldLabel(cDesig.field, lang) || 'Designation'}" is required.`);
+                            return;
+                          }
+                          if (cDistrict.required && !String(editForm.district || '').trim()) {
+                            setErr(`"${getFieldLabel(cDistrict.field, lang) || 'District'}" is required.`);
+                            return;
+                          }
+                          if (cTaluk.required && !String(editForm.taluk || '').trim()) {
+                            setErr(`"${getFieldLabel(cTaluk.field, lang) || 'Taluk'}" is required.`);
+                            return;
+                          }
+                          const cErr = validateCustomFieldsClient(corrCfg, 'dpdp_correction', editCustomValues, lang);
+                          if (cErr) {
+                            setErr(cErr);
+                            return;
+                          }
+                          runDpdpAction({ action: 'CORRECT_DATA', ...editForm, name: trimmedEditName, email: emailCheck.email, custom_fields: editCustomValues });
+                        }}
+                      >
+                        {tx(lang, 'saveCorrections')}
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      style={{ marginTop: '10px' }}
-                      onClick={() => {
-                        const trimmedEditName = String(editForm.name || '').trim();
-                        if (!trimmedEditName) {
-                          setErr('Full name cannot be empty.');
-                          return;
-                        }
-                        if (trimmedEditName.length > 35) {
-                          setErr('Full name must be 35 characters or fewer.');
-                          return;
-                        }
-                        const emailCheck = validateEmailClient(editForm.email);
-                        if (emailCheck.error) {
-                          setErr(emailCheck.error);
-                          return;
-                        }
-                        runDpdpAction({ action: 'CORRECT_DATA', ...editForm, name: trimmedEditName, email: emailCheck.email });
-                      }}
-                    >
-                      {tx(lang, 'saveCorrections')}
-                    </button>
-                  </div>
-                )}
+                  );
+                })()}
 
                 {/* Right to Erasure */}
                 {!v.dpdpErased && (

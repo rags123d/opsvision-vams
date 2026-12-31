@@ -620,7 +620,7 @@ if (!pCount) {
 
 const app = express();
 app.use(cors());
-app.use(express.json({ limit: '5mb' }));
+app.use(express.json({ limit: '25mb' }));
 app.use(express.static(path.join(__dirname, '../../frontend/public')));
 const secret = process.env.JWT_SECRET || 'dev-secret-change-me';
 
