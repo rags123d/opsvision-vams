@@ -9,11 +9,178 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 
+import {
+  BUILTIN_FIELDS,
+  CUSTOM_FIELD_TYPES,
+  normalizeRegistrationForm as sharedNormalizeRegistrationForm
+} from '../../frontend/src/exhibition/registrationFormSchema.js';
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const EXHIBITION_DB_PATH = process.env.EXHIBITION_DB_PATH || path.join(__dirname, '../exhibitions.db');
 const EXHIBITION_KEY_PATH = process.env.EXHIBITION_KEY_PATH || path.join(__dirname, '../.exhibition.key');
 const EXHIBITION_CARDS_DIR = process.env.EXHIBITION_CARDS_DIR || path.join(__dirname, '../../state/exhibition-cards');
+const EXHIBITION_DOCS_DIR = process.env.EXHIBITION_DOCS_DIR || path.join(__dirname, '../../state/exhibition-docs');
 try { fs.mkdirSync(EXHIBITION_CARDS_DIR, { recursive: true }); } catch {}
+try { fs.mkdirSync(EXHIBITION_DOCS_DIR, { recursive: true }); } catch {}
+
+const ALLOWED_DOC_MIMES = new Set([
+  'application/pdf',
+  'image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif',
+  'text/plain', 'text/csv',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.ms-powerpoint',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+]);
+const MAX_REF_DOC_BYTES = 12 * 1024 * 1024; // 12 MB per document
+
+function sanitizeDocFilename(name) {
+  return String(name || 'document')
+    .replace(/[^a-zA-Z0-9._-]+/g, '_')
+    .replace(/^[._]+/, '')
+    .slice(0, 80) || 'document';
+}
+
+function getEventDocsDir(eventId) {
+  const idNum = Number(eventId);
+  if (!Number.isInteger(idNum) || idNum <= 0) return null;
+  const dir = path.join(EXHIBITION_DOCS_DIR, String(idNum));
+  try { fs.mkdirSync(dir, { recursive: true }); } catch {}
+  return dir;
+}
+
+function parseEventReferenceDocs(ev) {
+  try {
+    const arr = JSON.parse(ev?.reference_docs_json || '[]');
+    return Array.isArray(arr) ? arr : [];
+  } catch {
+    return [];
+  }
+}
+
+function parseCustomFieldsJson(raw) {
+  try {
+    const obj = JSON.parse(raw || '{}');
+    return obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : {};
+  } catch {
+    return {};
+  }
+}
+
+function parseDataUrl(dataUrl) {
+  const str = String(dataUrl || '').trim();
+  const m = str.match(/^data:([^;]+);base64,([\s\S]+)$/);
+  if (!m) return null;
+  return { mimeType: m[1].toLowerCase().trim(), base64: m[2].replace(/\s+/g, '') };
+}
+
+function saveReferenceDocFile(eventId, { title, fileName, dataUrl, mimeType, uploadedBy = 'Super Admin' }) {
+  const parsed = parseDataUrl(dataUrl);
+  const rawBase64 = parsed ? parsed.base64 : String(dataUrl || '').replace(/\s+/g, '');
+  const resolvedMime = (parsed?.mimeType || String(mimeType || '').toLowerCase().trim() || 'application/octet-stream');
+  if (!rawBase64) return { error: 'Empty file data' };
+  if (!ALLOWED_DOC_MIMES.has(resolvedMime)) {
+    return { error: `Unsupported file type (${resolvedMime}). Allowed: PDF, Images, DOC/DOCX, XLS/XLSX, PPT/PPTX, CSV, TXT.` };
+  }
+  const buf = Buffer.from(rawBase64, 'base64');
+  if (!buf.length) return { error: 'Decoded file is empty' };
+  if (buf.length > MAX_REF_DOC_BYTES) {
+    return { error: `File too large (${(buf.length / (1024 * 1024)).toFixed(1)} MB). Maximum is 12 MB.` };
+  }
+  const dir = getEventDocsDir(eventId);
+  if (!dir) return { error: 'Invalid event ID' };
+
+  const docId = 'DOC-' + crypto.randomBytes(6).toString('hex').toUpperCase();
+  const safeName = sanitizeDocFilename(fileName || title || 'reference-doc');
+  const storedName = `${docId}-${safeName}`;
+  const fullPath = path.join(dir, storedName);
+  fs.writeFileSync(fullPath, buf);
+
+  return {
+    doc: {
+      id: docId,
+      title: String(title || fileName || 'Reference Document').trim().slice(0, 120),
+      originalName: String(fileName || safeName).slice(0, 120),
+      mimeType: resolvedMime,
+      size: buf.length,
+      storedName,
+      uploadedAt: new Date().toISOString(),
+      uploadedBy: String(uploadedBy || 'Admin').slice(0, 60)
+    }
+  };
+}
+
+function deleteReferenceDocFile(eventId, storedName) {
+  try {
+    const dir = path.join(EXHIBITION_DOCS_DIR, String(Number(eventId)));
+    const safe = path.basename(String(storedName || ''));
+    if (!safe) return;
+    const p = path.join(dir, safe);
+    if (p.startsWith(dir) && fs.existsSync(p)) fs.unlinkSync(p);
+  } catch {}
+}
+
+function deleteEventDocsDir(eventId) {
+  try {
+    const idNum = Number(eventId);
+    if (!Number.isInteger(idNum) || idNum <= 0) return;
+    const dir = path.join(EXHIBITION_DOCS_DIR, String(idNum));
+    if (fs.existsSync(dir)) fs.rmSync(dir, { recursive: true, force: true });
+  } catch {}
+}
+
+function getEventRegistrationForm(ev) {
+  const cfg = getEventConfig(ev);
+  return sharedNormalizeRegistrationForm(cfg.registrationForm || null);
+}
+
+function validateAndCollectCustomFields(formConfig, pageKey, body) {
+  const incomingCustom = (body && typeof body.custom_fields === 'object' && body.custom_fields !== null)
+    ? body.custom_fields
+    : ((body && typeof body.customFields === 'object' && body.customFields !== null) ? body.customFields : {});
+  const cleaned = {};
+  const visibleCustom = formConfig.fields.filter(f => !f.builtIn && f.pages?.[pageKey]?.visible);
+  for (const f of visibleCustom) {
+    const isReq = Boolean(f.pages?.[pageKey]?.required);
+    const raw = incomingCustom[f.key];
+    if (f.type === 'checkbox') {
+      const boolVal = raw === true || raw === 'true' || raw === 1 || raw === '1';
+      if (isReq && !boolVal) {
+        return { error: `Please check "${f.label}".` };
+      }
+      cleaned[f.key] = boolVal;
+      continue;
+    }
+    const str = raw === null || raw === undefined ? '' : String(raw).trim();
+    if (isReq && !str) {
+      return { error: `"${f.label}" is required.` };
+    }
+    if (!str) {
+      cleaned[f.key] = '';
+      continue;
+    }
+    if (f.type === 'email') {
+      const ec = normalizeAndValidateEmail(str);
+      if (ec.error) return { error: `${f.label}: ${ec.error}` };
+      cleaned[f.key] = ec.email;
+    } else if (f.type === 'number') {
+      if (Number.isNaN(Number(str))) return { error: `"${f.label}" must be a valid number.` };
+      cleaned[f.key] = str.slice(0, 40);
+    } else if (f.type === 'dropdown' || f.type === 'radio') {
+      if (Array.isArray(f.options) && f.options.length > 0 && !f.options.includes(str)) {
+        return { error: `Please select a valid option for "${f.label}".` };
+      }
+      cleaned[f.key] = str.slice(0, 120);
+    } else if (f.type === 'textarea') {
+      cleaned[f.key] = str.slice(0, 600);
+    } else {
+      cleaned[f.key] = str.slice(0, 160);
+    }
+  }
+  return { values: cleaned };
+}
 
 function normalizeAndValidateIndianMobile(raw, { required = true } = {}) {
   const original = String(raw || '').trim();
@@ -886,9 +1053,11 @@ function initExhibitionDb() {
   try { exDb.exec("ALTER TABLE exhibition_events ADD COLUMN banner_image TEXT DEFAULT '/exhibition/first-circle-expo-2027-banner.jpg'"); } catch {}
   try { exDb.exec("ALTER TABLE exhibition_events ADD COLUMN public_base_url TEXT"); } catch {}
   try { exDb.exec("ALTER TABLE exhibition_events ADD COLUMN pass_layout_json TEXT"); } catch {}
+  try { exDb.exec("ALTER TABLE exhibition_events ADD COLUMN reference_docs_json TEXT DEFAULT '[]'"); } catch {}
   try { exDb.exec("ALTER TABLE exhibition_visitors ADD COLUMN district TEXT"); } catch {}
   try { exDb.exec("ALTER TABLE exhibition_visitors ADD COLUMN taluk TEXT"); } catch {}
   try { exDb.exec("ALTER TABLE exhibition_visitors ADD COLUMN email_hmac TEXT"); } catch {}
+  try { exDb.exec("ALTER TABLE exhibition_visitors ADD COLUMN custom_fields_json TEXT DEFAULT '{}'"); } catch {}
   try { exDb.exec("CREATE INDEX IF NOT EXISTS idx_ex_visitors_event_email_hmac ON exhibition_visitors(event_id, email_hmac)"); } catch {}
   // Backfill email_hmac for any existing non-erased rows missing it
   try {
@@ -1435,7 +1604,7 @@ export function mountExhibitionModule(app, { secret, sendEmail = null, getSettin
       organizerLogo: ev.organizer_logo || '/exhibition/first-circle-logo.png',
       swagathamLogo: ev.swagatham_logo || '/logo.png',
       spandanaLogo: ev.spandana_logo || '/exhibition/spandana-logo-blue.png',
-      bannerImage: ev.banner_image || '/exhibition/first-circle-expo-2027-banner.jpg',
+      bannerImage: (ev.banner_image !== null && ev.banner_image !== undefined) ? ev.banner_image : '/exhibition/first-circle-expo-2027-banner.jpg',
       publicBaseUrl: ev.public_base_url || '',
       passLayout
     };
@@ -1579,6 +1748,7 @@ export function mountExhibitionModule(app, { secret, sendEmail = null, getSettin
       reentry_policy: ev.reentry_policy,
       sessions: JSON.parse(ev.sessions_json || '[]'),
       categories: JSON.parse(ev.categories_json || '[]').filter(c => String(c).toUpperCase() !== 'DELEGATE'),
+      registrationForm: getEventRegistrationForm(ev),
       branding: formatEventBranding(ev),
       dpdpNotice: formatEventNotice(ev)
     })));
@@ -1600,6 +1770,7 @@ export function mountExhibitionModule(app, { secret, sendEmail = null, getSettin
       reentry_policy: ev.reentry_policy,
       sessions: JSON.parse(ev.sessions_json || '[]'),
       categories: JSON.parse(ev.categories_json || '[]').filter(c => String(c).toUpperCase() !== 'DELEGATE'),
+      registrationForm: getEventRegistrationForm(ev),
       branding: formatEventBranding(ev),
       dpdpNotice: formatEventNotice(ev)
     });
@@ -1641,6 +1812,42 @@ export function mountExhibitionModule(app, { secret, sendEmail = null, getSettin
     const emailCheck = normalizeAndValidateEmail(email);
     if (emailCheck.error) return { error: 400, message: emailCheck.error };
     const cleanEmail = emailCheck.email;
+
+    // Enforce dynamic Registration Form rules configured by Super Admin
+    const regTypeForRules = ['PRE_REGISTERED', 'WALK_IN', 'ASSISTED', 'VIP_INVITE'].includes(registration_type)
+      ? registration_type
+      : 'PRE_REGISTERED';
+    const pageKey = body?.form_page || (
+      regTypeForRules === 'WALK_IN' ? 'walk_in'
+        : (regTypeForRules === 'PRE_REGISTERED' && actorUserId ? 'assisted_prereg'
+          : (regTypeForRules === 'ASSISTED' || regTypeForRules === 'VIP_INVITE' ? 'assisted_walkin' : 'pre_reg'))
+    );
+    const formConfig = getEventRegistrationForm(event);
+    const ruleFor = (k) => {
+      const fld = formConfig.fields.find(f => f.key === k);
+      const p = fld?.pages?.[pageKey];
+      return { visible: Boolean(p?.visible), required: Boolean(p?.visible && p?.required), label: fld?.label || k };
+    };
+    const emailRule = ruleFor('email');
+    if (emailRule.required && !cleanEmail) return { error: 400, message: `"${emailRule.label}" is required.` };
+    const catRule = ruleFor('category');
+    if (catRule.required && !String(category || '').trim()) return { error: 400, message: `"${catRule.label}" is required.` };
+    const companyRule = ruleFor('company');
+    if (companyRule.required && !String(company || '').trim()) return { error: 400, message: `"${companyRule.label}" is required.` };
+    const desigRule = ruleFor('designation');
+    if (desigRule.required && !String(designation || '').trim()) return { error: 400, message: `"${desigRule.label}" is required.` };
+    const districtRule = ruleFor('district');
+    if (districtRule.required && !String(district || '').trim()) return { error: 400, message: `"${districtRule.label}" is required.` };
+    const talukRule = ruleFor('taluk');
+    if (talukRule.required && !String(taluk || '').trim()) return { error: 400, message: `"${talukRule.label}" is required.` };
+    const exhConsentRule = ruleFor('consent_exhibitor');
+    if (exhConsentRule.required && consent_exhibitor !== true) return { error: 400, message: `Please check "${exhConsentRule.label}".` };
+    const updConsentRule = ruleFor('consent_updates');
+    if (updConsentRule.required && consent_updates !== true) return { error: 400, message: `Please check "${updConsentRule.label}".` };
+
+    const customCheck = validateAndCollectCustomFields(formConfig, pageKey, body);
+    if (customCheck.error) return { error: 400, message: customCheck.error };
+    const customFieldsJson = JSON.stringify(customCheck.values || {});
 
     if (consent_entry !== true) {
       return { error: 400, message: 'DPDP Consent: You must explicitly consent to Event Registration & Entry Management to generate a digital pass.' };
@@ -1690,13 +1897,13 @@ export function mountExhibitionModule(app, { secret, sendEmail = null, getSettin
           mobile_enc, mobile_hmac, mobile_masked, mobile_last4,
           email_enc, email_hmac, email_masked, company, designation, district, taluk, category, is_vip,
           registration_type, counter_id, registered_by_user_id,
-          entry_status, entry_count, first_entry_at, last_entry_at
+          entry_status, entry_count, first_entry_at, last_entry_at, custom_fields_json
         ) VALUES (
           ?, ?, ?, ?, ?,
           ?, ?, ?, ?,
           ?, ?, ?, ?, ?, ?, ?, ?, ?,
           ?, ?, ?,
-          ?, ?, ?, ?
+          ?, ?, ?, ?, ?
         )
       `).run(
         event.id, expressCode, passToken, sharePin, cleanName,
@@ -1710,7 +1917,8 @@ export function mountExhibitionModule(app, { secret, sendEmail = null, getSettin
         regType, counter_id || null, actorUserId,
         entryStatus, checkInNow ? 1 : 0,
         checkInNow ? new Date().toISOString() : null,
-        checkInNow ? new Date().toISOString() : null
+        checkInNow ? new Date().toISOString() : null,
+        customFieldsJson
       );
       visitorId = Number(ins.lastInsertRowid);
 
@@ -1776,7 +1984,7 @@ export function mountExhibitionModule(app, { secret, sendEmail = null, getSettin
   async function buildPassPayload(passToken, req = null) {
     const v = exDb.prepare(`
       SELECT v.*, e.slug event_slug, e.name event_name, e.edition_label, e.venue event_venue, e.start_date, e.end_date,
-             e.organizer_name, e.processor_name, e.organizer_logo, e.swagatham_logo, e.spandana_logo, e.banner_image, e.public_base_url, e.pass_layout_json,
+             e.organizer_name, e.processor_name, e.organizer_logo, e.swagatham_logo, e.spandana_logo, e.banner_image, e.public_base_url, e.pass_layout_json, e.config_json,
              e.dpo_name, e.dpo_email, e.retention_days, e.retention_expires_at, e.notice_version
       FROM exhibition_visitors v
       JOIN exhibition_events e ON e.id = v.event_id
@@ -1830,6 +2038,7 @@ export function mountExhibitionModule(app, { secret, sendEmail = null, getSettin
         designation: v.designation,
         district: v.district,
         taluk: v.taluk,
+        customFields: v.dpdp_erased ? {} : parseCustomFieldsJson(v.custom_fields_json),
         category: v.category,
         isVip: Boolean(v.is_vip),
         registrationType: v.registration_type,
@@ -1848,6 +2057,7 @@ export function mountExhibitionModule(app, { secret, sendEmail = null, getSettin
         venue: v.event_venue,
         startDate: v.start_date,
         endDate: v.end_date,
+        registrationForm: getEventRegistrationForm(v),
         branding: formatEventBranding(v),
         dpdpNotice: formatEventNotice(v)
       },
@@ -1954,7 +2164,7 @@ export function mountExhibitionModule(app, { secret, sendEmail = null, getSettin
   // DPDP Data Principal Self-Service Rights (Access, Correction, Consent Withdrawal, Erasure)
   router.put('/public/pass/:passToken/dpdp', async (req, res) => {
     const v = exDb.prepare(`
-      SELECT v.*, e.notice_version
+      SELECT v.*, e.notice_version, e.config_json
       FROM exhibition_visitors v
       JOIN exhibition_events e ON e.id = v.event_id
       WHERE v.pass_token = ?
@@ -1966,6 +2176,13 @@ export function mountExhibitionModule(app, { secret, sendEmail = null, getSettin
 
     if (action === 'CORRECT_DATA') {
       const { name, email, company, designation, district, taluk } = req.body;
+      const formConfig = getEventRegistrationForm(v);
+      let nextCustomFields = parseCustomFieldsJson(v.custom_fields_json);
+      if (req.body.custom_fields && typeof req.body.custom_fields === 'object') {
+        const cc = validateAndCollectCustomFields(formConfig, 'dpdp_correction', req.body);
+        if (cc.error) return res.status(400).json({ message: cc.error });
+        nextCustomFields = { ...nextCustomFields, ...cc.values };
+      }
       let nextName = v.name;
       if (name !== undefined) {
         const trimmedName = String(name).trim();
@@ -1997,7 +2214,7 @@ export function mountExhibitionModule(app, { secret, sendEmail = null, getSettin
 
       exDb.prepare(`
         UPDATE exhibition_visitors
-        SET name=?, email_enc=?, email_hmac=?, email_masked=?, company=?, designation=?, district=?, taluk=?, updated_at=CURRENT_TIMESTAMP
+        SET name=?, email_enc=?, email_hmac=?, email_masked=?, company=?, designation=?, district=?, taluk=?, custom_fields_json=?, updated_at=CURRENT_TIMESTAMP
         WHERE id=?
       `).run(
         nextName,
@@ -2008,6 +2225,7 @@ export function mountExhibitionModule(app, { secret, sendEmail = null, getSettin
         designation !== undefined ? (designation ? String(designation).trim().slice(0, 120) : null) : v.designation,
         district !== undefined ? (district ? String(district).trim().slice(0, 80) : null) : v.district,
         taluk !== undefined ? (taluk ? String(taluk).trim().slice(0, 80) : null) : v.taluk,
+        JSON.stringify(nextCustomFields),
         v.id
       );
       exAudit(v.event_id, null, 'DATA_PRINCIPAL', 'DPDP_CORRECTION', 'VISITOR', v.id, 'Visitor updated personal details via Digital Pass');
@@ -2059,7 +2277,7 @@ export function mountExhibitionModule(app, { secret, sendEmail = null, getSettin
           SET name='[Erased under DPDP Act]',
               mobile_enc=NULL, mobile_hmac=NULL, mobile_masked='ERASED', mobile_last4=NULL,
               email_enc=NULL, email_hmac=NULL, email_masked=NULL,
-              company=NULL, designation=NULL, district=NULL, taluk=NULL,
+              company=NULL, designation=NULL, district=NULL, taluk=NULL, custom_fields_json='{}',
               dpdp_erased=1, erased_at=?, updated_at=CURRENT_TIMESTAMP
           WHERE id=?
         `).run(now, v.id);
@@ -2958,12 +3176,14 @@ export function mountExhibitionModule(app, { secret, sendEmail = null, getSettin
       sessions: JSON.parse(ev.sessions_json || '[]'),
       categories: JSON.parse(ev.categories_json || '[]'),
       config: getEventConfig(ev),
+      registrationForm: getEventRegistrationForm(ev),
+      referenceDocs: parseEventReferenceDocs(ev),
       branding: formatEventBranding(ev),
       dpdpNotice: formatEventNotice(ev)
     })));
   });
 
-  // SUPER ADMIN ONLY: Exhibition Master Data Configuration (Name, Venue, Dates, Logos, URL)
+  // SUPER ADMIN ONLY: Exhibition Master Data Configuration (Name, Venue, Dates, Logos, URL, Registration Forms)
   router.put('/admin/master-data/:id', exAuth(), (req, res) => {
     if (req.exUser.role !== 'SUPER_ADMIN') {
       return res.status(403).json({ message: 'Forbidden: Only Super Admin can update Exhibition Master Data.' });
@@ -2981,9 +3201,13 @@ export function mountExhibitionModule(app, { secret, sendEmail = null, getSettin
     const nextLayoutJson = incomingLayout !== undefined
       ? (incomingLayout ? (typeof incomingLayout === 'string' ? incomingLayout : JSON.stringify(incomingLayout)) : null)
       : ev.pass_layout_json;
-    const mergedConfig = config && typeof config === 'object'
-      ? JSON.stringify({ ...getEventConfig(ev), ...config })
-      : ev.config_json;
+    const nextConfigObj = config && typeof config === 'object'
+      ? { ...getEventConfig(ev), ...config }
+      : getEventConfig(ev);
+    if (config && typeof config === 'object' && 'registrationForm' in config) {
+      nextConfigObj.registrationForm = sharedNormalizeRegistrationForm(config.registrationForm);
+    }
+    const mergedConfig = JSON.stringify(nextConfigObj);
 
     exDb.prepare(`
       UPDATE exhibition_events
@@ -3009,7 +3233,107 @@ export function mountExhibitionModule(app, { secret, sendEmail = null, getSettin
     );
     exAudit(ev.id, req.exUser.id, req.exUser.role, 'MASTER_DATA_UPDATED', 'EVENT', ev.id, `Updated Exhibition Master Data (${name || ev.name})`);
     const updated = exDb.prepare('SELECT * FROM exhibition_events WHERE id=?').get(ev.id);
-    res.json({ message: 'Exhibition Master Data updated by Super Admin.', branding: formatEventBranding(updated) });
+    res.json({
+      message: 'Exhibition Master Data updated by Super Admin.',
+      branding: formatEventBranding(updated),
+      registrationForm: getEventRegistrationForm(updated),
+      referenceDocs: parseEventReferenceDocs(updated)
+    });
+  });
+
+  // ==================== REFERENCE DOCUMENTS & BANNER UPLOAD / DELETE ====================
+  router.get('/admin/events/:eventId/reference-docs', exAuth('FIRST_CIRCLE_ADMIN'), (req, res) => {
+    const eventId = Number(req.params.eventId);
+    if (!req.exUser.isCoreAdmin && req.exUser.role !== 'SUPER_ADMIN' && req.exUser.event_id !== eventId) {
+      return res.status(403).json({ message: 'Forbidden' });
+    }
+    const ev = exDb.prepare('SELECT id, banner_image, reference_docs_json FROM exhibition_events WHERE id=?').get(eventId);
+    if (!ev) return res.status(404).json({ message: 'Exhibition event not found' });
+    res.json({
+      banner_image: ev.banner_image !== null && ev.banner_image !== undefined ? ev.banner_image : '',
+      docs: parseEventReferenceDocs(ev)
+    });
+  });
+
+  router.post('/admin/events/:eventId/reference-docs', exAuth('FIRST_CIRCLE_ADMIN'), (req, res) => {
+    const eventId = Number(req.params.eventId);
+    if (!req.exUser.isCoreAdmin && req.exUser.role !== 'SUPER_ADMIN' && req.exUser.event_id !== eventId) {
+      return res.status(403).json({ message: 'Forbidden' });
+    }
+    const ev = exDb.prepare('SELECT * FROM exhibition_events WHERE id=?').get(eventId);
+    if (!ev) return res.status(404).json({ message: 'Exhibition event not found' });
+
+    const { title, fileName, dataUrl, mimeType } = req.body || {};
+    if (!dataUrl) return res.status(400).json({ message: 'File data is required' });
+
+    const saved = saveReferenceDocFile(eventId, {
+      title,
+      fileName,
+      dataUrl,
+      mimeType,
+      uploadedBy: req.exUser.name || req.exUser.username || req.exUser.role
+    });
+    if (saved.error) return res.status(400).json({ message: saved.error });
+
+    const docs = parseEventReferenceDocs(ev);
+    docs.unshift(saved.doc);
+    exDb.prepare('UPDATE exhibition_events SET reference_docs_json=? WHERE id=?').run(JSON.stringify(docs), eventId);
+    exAudit(eventId, req.exUser.id, req.exUser.role, 'REFERENCE_DOC_UPLOADED', 'EVENT', eventId, `${saved.doc.title} (${saved.doc.originalName})`);
+    res.status(201).json({ message: `Uploaded "${saved.doc.title}"`, doc: saved.doc, docs });
+  });
+
+  router.get('/events/:eventId/reference-docs/:docId', exAuth('FIRST_CIRCLE_ADMIN', 'REG_VOLUNTEER', 'VIP_HANDLER', 'EXHIBITOR'), (req, res) => {
+    const eventId = Number(req.params.eventId);
+    if (!req.exUser.isCoreAdmin && req.exUser.role !== 'SUPER_ADMIN' && req.exUser.event_id !== eventId) {
+      return res.status(403).json({ message: 'Forbidden' });
+    }
+    const ev = exDb.prepare('SELECT id, reference_docs_json FROM exhibition_events WHERE id=?').get(eventId);
+    if (!ev) return res.status(404).json({ message: 'Exhibition event not found' });
+    const docs = parseEventReferenceDocs(ev);
+    const doc = docs.find(d => d.id === req.params.docId);
+    if (!doc) return res.status(404).json({ message: 'Reference document not found' });
+
+    const dir = path.join(EXHIBITION_DOCS_DIR, String(eventId));
+    const safeName = path.basename(String(doc.storedName || ''));
+    const fullPath = path.join(dir, safeName);
+    if (!fullPath.startsWith(dir) || !fs.existsSync(fullPath)) {
+      return res.status(404).json({ message: 'Document file missing on disk' });
+    }
+    res.setHeader('Content-Type', doc.mimeType || 'application/octet-stream');
+    const disp = req.query.inline === '1' ? 'inline' : 'attachment';
+    res.setHeader('Content-Disposition', `${disp}; filename="${sanitizeDocFilename(doc.originalName || doc.title)}"`);
+    fs.createReadStream(fullPath).pipe(res);
+  });
+
+  router.delete('/admin/events/:eventId/reference-docs/:docId', exAuth('FIRST_CIRCLE_ADMIN'), (req, res) => {
+    const eventId = Number(req.params.eventId);
+    if (!req.exUser.isCoreAdmin && req.exUser.role !== 'SUPER_ADMIN' && req.exUser.event_id !== eventId) {
+      return res.status(403).json({ message: 'Forbidden' });
+    }
+    const ev = exDb.prepare('SELECT id, reference_docs_json FROM exhibition_events WHERE id=?').get(eventId);
+    if (!ev) return res.status(404).json({ message: 'Exhibition event not found' });
+    const docs = parseEventReferenceDocs(ev);
+    const idx = docs.findIndex(d => d.id === req.params.docId);
+    if (idx === -1) return res.status(404).json({ message: 'Reference document not found' });
+
+    const [removed] = docs.splice(idx, 1);
+    deleteReferenceDocFile(eventId, removed.storedName);
+    exDb.prepare('UPDATE exhibition_events SET reference_docs_json=? WHERE id=?').run(JSON.stringify(docs), eventId);
+    exAudit(eventId, req.exUser.id, req.exUser.role, 'REFERENCE_DOC_DELETED', 'EVENT', eventId, `${removed.title} (${removed.originalName})`);
+    res.json({ message: `Deleted "${removed.title}"`, docs });
+  });
+
+  router.delete('/admin/events/:eventId/banner', exAuth('FIRST_CIRCLE_ADMIN'), (req, res) => {
+    const eventId = Number(req.params.eventId);
+    if (!req.exUser.isCoreAdmin && req.exUser.role !== 'SUPER_ADMIN' && req.exUser.event_id !== eventId) {
+      return res.status(403).json({ message: 'Forbidden' });
+    }
+    const ev = exDb.prepare('SELECT id, name FROM exhibition_events WHERE id=?').get(eventId);
+    if (!ev) return res.status(404).json({ message: 'Exhibition event not found' });
+    exDb.prepare("UPDATE exhibition_events SET banner_image='' WHERE id=?").run(eventId);
+    exAudit(eventId, req.exUser.id, req.exUser.role, 'EVENT_BANNER_DELETED', 'EVENT', eventId, `Deleted reference banner for ${ev.name}`);
+    const updated = exDb.prepare('SELECT * FROM exhibition_events WHERE id=?').get(eventId);
+    res.json({ message: 'Reference banner deleted.', banner_image: '', branding: formatEventBranding(updated) });
   });
 
   // Save Pass & Watermark Layout to Production (Super Admin or Organizer Admin)
@@ -3038,7 +3362,9 @@ export function mountExhibitionModule(app, { secret, sendEmail = null, getSettin
       venue = 'Crimson Lotus Building Conference Hall', start_date, end_date, reentry_policy = 'ALLOW_MULTIPLE', retention_days = 30,
       dpo_name = 'Data Protection Officer', dpo_email = 'dpo@spandanatech.in',
       sessions = ['Keynote Hall', 'Main Exhibition Hall (144 Stalls)', 'Santhe Marketplace'],
-      categories = ['GENERAL', 'FARMER', 'TRADE_BUYER', 'VIP', 'SPEAKER', 'MEDIA', 'DELEGATE']
+      categories = ['GENERAL', 'FARMER', 'TRADE_BUYER', 'VIP', 'SPEAKER', 'MEDIA', 'DELEGATE'],
+      banner_image = '',
+      reference_docs = []
     } = req.body || {};
 
     if (!name || !start_date || !end_date) return res.status(400).json({ message: 'Event name, start date, and end date are required' });
@@ -3047,15 +3373,37 @@ export function mountExhibitionModule(app, { secret, sendEmail = null, getSettin
 
     const ins = exDb.prepare(`
       INSERT INTO exhibition_events (
-        slug, name, organizer_name, processor_name, venue, start_date, end_date,
+        slug, name, organizer_name, processor_name, banner_image, venue, start_date, end_date,
         status, reentry_policy, retention_days, retention_expires_at,
-        dpo_name, dpo_email, sessions_json, categories_json
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?, ?, ?, ?, ?, ?)
-    `).run(cleanSlug, name.trim(), organizer_name, processor_name, venue, start_date, end_date, reentry_policy, Number(retention_days), expDate, dpo_name, dpo_email, JSON.stringify(sessions), JSON.stringify(categories));
+        dpo_name, dpo_email, sessions_json, categories_json, reference_docs_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?, ?, ?, ?, ?, ?, '[]')
+    `).run(
+      cleanSlug, name.trim(), organizer_name, processor_name,
+      typeof banner_image === 'string' ? banner_image : '',
+      venue, start_date, end_date, reentry_policy, Number(retention_days), expDate, dpo_name, dpo_email,
+      JSON.stringify(sessions), JSON.stringify(categories)
+    );
 
     const newId = Number(ins.lastInsertRowid);
-    exAudit(newId, req.exUser.id, req.exUser.role, 'EVENT_CREATED', 'EVENT', newId, `${name} (${cleanSlug})`);
-    res.status(201).json({ id: newId, slug: cleanSlug });
+    const savedDocs = [];
+    if (Array.isArray(reference_docs) && reference_docs.length > 0) {
+      for (const item of reference_docs.slice(0, 20)) {
+        if (!item?.dataUrl) continue;
+        const saved = saveReferenceDocFile(newId, {
+          title: item.title || item.fileName,
+          fileName: item.fileName || item.title,
+          dataUrl: item.dataUrl,
+          mimeType: item.mimeType,
+          uploadedBy: req.exUser.name || req.exUser.username || req.exUser.role
+        });
+        if (saved.doc) savedDocs.push(saved.doc);
+      }
+      if (savedDocs.length > 0) {
+        exDb.prepare('UPDATE exhibition_events SET reference_docs_json=? WHERE id=?').run(JSON.stringify(savedDocs), newId);
+      }
+    }
+    exAudit(newId, req.exUser.id, req.exUser.role, 'EVENT_CREATED', 'EVENT', newId, `${name} (${cleanSlug})${savedDocs.length ? ` with ${savedDocs.length} ref doc(s)` : ''}`);
+    res.status(201).json({ id: newId, slug: cleanSlug, referenceDocs: savedDocs });
   });
 
   router.put('/admin/events/:id', exAuth('FIRST_CIRCLE_ADMIN'), (req, res) => {
@@ -4391,7 +4739,7 @@ export function mountExhibitionModule(app, { secret, sendEmail = null, getSettin
     const rows = exDb.prepare(`
       SELECT v.id, v.express_code, v.pass_token, v.name,
              v.mobile_enc, v.mobile_masked, v.email_enc, v.email_masked,
-             v.company, v.designation, v.district, v.taluk,
+             v.company, v.designation, v.district, v.taluk, v.custom_fields_json,
              v.category, v.is_vip, v.registration_type, v.counter_id, v.entry_status, v.entry_count,
              v.first_entry_at, v.last_entry_at, v.exit_at, v.dpdp_erased, v.erased_at, v.created_at,
              (SELECT status FROM exhibition_notifications n WHERE n.visitor_id=v.id AND n.channel='WHATSAPP' ORDER BY n.id DESC LIMIT 1) as ack_wa_status,
@@ -4416,6 +4764,7 @@ export function mountExhibitionModule(app, { secret, sendEmail = null, getSettin
         designation: r.designation,
         district: r.district,
         taluk: r.taluk,
+        custom_fields: r.dpdp_erased ? {} : parseCustomFieldsJson(r.custom_fields_json),
         category: r.category,
         is_vip: r.is_vip,
         registration_type: r.registration_type,
@@ -4541,6 +4890,9 @@ export function mountExhibitionModule(app, { secret, sendEmail = null, getSettin
     const ev = exDb.prepare('SELECT * FROM exhibition_events WHERE id=?').get(eventId);
     if (!ev) return res.status(404).json({ message: 'Event not found' });
 
+    const formConfig = getEventRegistrationForm(ev);
+    const customCols = formConfig.fields.filter(f => !f.builtIn);
+
     const format = req.query.format || 'json';
     const visitors = exDb.prepare(`
       SELECT v.*,
@@ -4558,6 +4910,7 @@ export function mountExhibitionModule(app, { secret, sendEmail = null, getSettin
       designation: v.designation,
       district: v.district,
       taluk: v.taluk,
+      custom_fields: v.dpdp_erased ? {} : parseCustomFieldsJson(v.custom_fields_json),
       category: v.category,
       is_vip: Boolean(v.is_vip),
       registration_type: v.registration_type,
@@ -4573,10 +4926,22 @@ export function mountExhibitionModule(app, { secret, sendEmail = null, getSettin
     exAudit(eventId, req.exUser.id, req.exUser.role, 'EVENT_DATA_EXPORTED', 'EVENT', eventId, `Format=${format}, Rows=${visitors.length}`);
 
     if (format === 'csv') {
-      const header = ['Express Code', 'Name', 'Mobile', 'Email', 'Company', 'Designation', 'District', 'Taluk', 'Category', 'VIP', 'Reg Type', 'Entry Status', 'Entry Count', 'First Entry', 'Exhibitor Consent', 'Updates Consent', 'DPDP Erased', 'Created At'];
-      const lines = [header.join(',')];
+      const header = [
+        'Express Code', 'Name', 'Mobile', 'Email', 'Company', 'Designation', 'District', 'Taluk',
+        ...customCols.map(c => c.label),
+        'Category', 'VIP', 'Reg Type', 'Entry Status', 'Entry Count', 'First Entry', 'Exhibitor Consent', 'Updates Consent', 'DPDP Erased', 'Created At'
+      ];
+      const lines = [header.map(csvEscape).join(',')];
       for (const v of visitors) {
-        lines.push([v.express_code, v.name, v.mobile, v.email, v.company, v.designation, v.district, v.taluk, v.category, v.is_vip, v.registration_type, v.entry_status, v.entry_count, v.first_entry_at, v.consent_exhibitor ? 'YES' : 'NO', v.consent_updates ? 'YES' : 'NO', v.dpdp_erased, v.created_at].map(csvEscape).join(','));
+        lines.push([
+          v.express_code, v.name, v.mobile, v.email, v.company, v.designation, v.district, v.taluk,
+          ...customCols.map(c => {
+            const val = v.custom_fields?.[c.key];
+            if (c.type === 'checkbox') return val ? 'YES' : 'NO';
+            return val ?? '';
+          }),
+          v.category, v.is_vip, v.registration_type, v.entry_status, v.entry_count, v.first_entry_at, v.consent_exhibitor ? 'YES' : 'NO', v.consent_updates ? 'YES' : 'NO', v.dpdp_erased, v.created_at
+        ].map(csvEscape).join(','));
       }
       res.setHeader('Content-Type', 'text/csv');
       res.setHeader('Content-Disposition', `attachment; filename="exhibition-${ev.slug}-export.csv"`);
@@ -4608,7 +4973,7 @@ export function mountExhibitionModule(app, { secret, sendEmail = null, getSettin
         UPDATE exhibition_visitors
         SET name='[Purged per DPDP Retention]',
             mobile_enc=NULL, mobile_hmac=NULL, mobile_masked='PURGED', mobile_last4=NULL,
-            email_enc=NULL, email_hmac=NULL, email_masked=NULL, company=NULL, designation=NULL, district=NULL, taluk=NULL,
+            email_enc=NULL, email_hmac=NULL, email_masked=NULL, company=NULL, designation=NULL, district=NULL, taluk=NULL, custom_fields_json='{}',
             dpdp_erased=1, erased_at=?, updated_at=CURRENT_TIMESTAMP
         WHERE event_id=? AND dpdp_erased=0
       `).run(now, eventId);
@@ -4646,6 +5011,7 @@ export function mountExhibitionModule(app, { secret, sendEmail = null, getSettin
       throw err;
     }
     for (const row of tokensToDelete) deleteCardFile(row.pass_token);
+    deleteEventDocsDir(eventId);
     try { exDb.exec('VACUUM'); } catch {}
     res.json({ message: `Exhibition "${ev.name}" (${ev.slug}) cleanly detached and purged from exhibitions.db. Core vams.db untouched.` });
   });

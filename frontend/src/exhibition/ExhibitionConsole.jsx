@@ -22,6 +22,18 @@ import {
 } from './exhibitionI18nVoice.js';
 import { DistrictTalukFields } from './DistrictTalukFields.jsx';
 import { ClearBtn, QuickFillBar } from './VisitingCardOcrBar.jsx';
+import { DynamicCustomFields } from './DynamicCustomFields.jsx';
+import { RegistrationFormBuilder } from './RegistrationFormBuilder.jsx';
+import { ReferenceDocsPanel } from './ReferenceDocsPanel.jsx';
+import {
+  buildInitialCustomValues,
+  DEFAULT_REGISTRATION_FORM,
+  getCustomFieldsForPage,
+  getFieldLabel,
+  getFieldRule,
+  normalizeRegistrationForm,
+  validateCustomFieldsClient
+} from './registrationFormSchema.js';
 
 const INITIAL_ASSISTED_FORM = {
   name: '', mobile: '', email: '', company: '', designation: '', district: '', taluk: '', category: 'GENERAL',
@@ -127,13 +139,15 @@ export function ExhibitionConsole({ onExitToCore }) {
   const [deskLang, setDeskLang] = useState('en');
   const [assistedMode, setAssistedMode] = useState('WALKIN'); // 'WALKIN' | 'PRE_REG'
   const [assistedForm, setAssistedForm] = useState(INITIAL_ASSISTED_FORM);
+  const [assistedCustomValues, setAssistedCustomValues] = useState({});
   const [assistedMsg, setAssistedMsg] = useState('');
   const [assistedResult, setAssistedResult] = useState(null);
 
   const clearAssistedForm = useCallback(() => {
     setAssistedForm(INITIAL_ASSISTED_FORM);
+    setAssistedCustomValues(buildInitialCustomValues(activeEventRef?.registrationForm || null));
     setAssistedMsg('');
-  }, []);
+  }, [events, selectedEventId]);
 
   const handleDeskVoiceFill = useCallback((patch) => {
     if (!patch || Object.keys(patch).length === 0) return;
@@ -231,6 +245,10 @@ export function ExhibitionConsole({ onExitToCore }) {
     }
   });
   const [masterMsg, setMasterMsg] = useState('');
+  const [regFormConfig, setRegFormConfig] = useState(() => normalizeRegistrationForm(DEFAULT_REGISTRATION_FORM));
+  const [regFormSaving, setRegFormSaving] = useState(false);
+  const [regFormMsg, setRegFormMsg] = useState('');
+  const [eventRefDocs, setEventRefDocs] = useState([]);
   const [passLayout, setPassLayout] = useState(() => mergePassLayout(null));
   const [layoutMsg, setLayoutMsg] = useState('');
 
@@ -246,6 +264,8 @@ export function ExhibitionConsole({ onExitToCore }) {
     end_date: '2027-01-10',
     reentry_policy: 'ALLOW_MULTIPLE', retention_days: 30, dpo_email: 'dpo@spandanatech.in'
   });
+  const [newEventBanner, setNewEventBanner] = useState('');
+  const [newEventDocs, setNewEventDocs] = useState([]);
   const [newUserForm, setNewUserForm] = useState({
     username: '', password: '', name: '', role: 'EXHIBITOR', stall_number: '', stall_type: 'MAIN_STALL', company_name: ''
   });
@@ -297,6 +317,18 @@ export function ExhibitionConsole({ onExitToCore }) {
   };
 
   const activeEvent = events.find(e => e.id === selectedEventId) || events[0] || null;
+  const activeEventRef = activeEvent;
+  const assistedPageKey = isAdmin && assistedMode === 'PRE_REG' ? 'assisted_prereg' : 'assisted_walkin';
+  const activeRegForm = normalizeRegistrationForm(activeEvent?.registrationForm || null);
+  const aEmailRule = getFieldRule(activeRegForm, 'email', assistedPageKey);
+  const aCompanyRule = getFieldRule(activeRegForm, 'company', assistedPageKey);
+  const aCategoryRule = getFieldRule(activeRegForm, 'category', assistedPageKey);
+  const aDesigRule = getFieldRule(activeRegForm, 'designation', assistedPageKey);
+  const aDistrictRule = getFieldRule(activeRegForm, 'district', assistedPageKey);
+  const aTalukRule = getFieldRule(activeRegForm, 'taluk', assistedPageKey);
+  const aExhRule = getFieldRule(activeRegForm, 'consent_exhibitor', assistedPageKey);
+  const aUpdRule = getFieldRule(activeRegForm, 'consent_updates', assistedPageKey);
+  const assistedCustomFields = getCustomFieldsForPage(activeRegForm, assistedPageKey);
 
   useEffect(() => {
     if (!activeEvent) return;
@@ -311,7 +343,7 @@ export function ExhibitionConsole({ onExitToCore }) {
       organizer_logo: activeEvent.organizer_logo || '/exhibition/first-circle-logo.png',
       swagatham_logo: activeEvent.swagatham_logo || '/logo.png',
       spandana_logo: activeEvent.spandana_logo === '/exhibition/spandana-logo.png' ? '/exhibition/spandana-logo-blue.png' : (activeEvent.spandana_logo || '/exhibition/spandana-logo-blue.png'),
-      banner_image: activeEvent.banner_image || '/exhibition/first-circle-expo-2027-banner.jpg',
+      banner_image: (activeEvent.banner_image !== null && activeEvent.banner_image !== undefined) ? activeEvent.banner_image : '/exhibition/first-circle-expo-2027-banner.jpg',
       public_base_url: activeEvent.public_base_url || '',
       config: {
         ackEnabled: activeEvent.config?.ackEnabled !== false,
@@ -321,6 +353,9 @@ export function ExhibitionConsole({ onExitToCore }) {
         waTemplateName: activeEvent.config?.waTemplateName || 'exhibition_pass_ack'
       }
     });
+    setRegFormConfig(normalizeRegistrationForm(activeEvent.registrationForm || activeEvent.config?.registrationForm || null));
+    setEventRefDocs(Array.isArray(activeEvent.referenceDocs) ? activeEvent.referenceDocs : []);
+    setAssistedCustomValues(buildInitialCustomValues(activeEvent.registrationForm || null));
     setPassLayout(mergePassLayout(activeEvent.branding?.passLayout || null));
   }, [activeEvent?.id, events.length]);
 
@@ -543,8 +578,45 @@ export function ExhibitionConsole({ onExitToCore }) {
       setAssistedMsg('Error: ' + emailCheck.error);
       return;
     }
+    if (aEmailRule.required && !emailCheck.email) {
+      setAssistedMsg(`Error: "${getFieldLabel(aEmailRule.field, deskLang) || 'Email'}" is required.`);
+      return;
+    }
+    if (aCompanyRule.required && !String(assistedForm.company || '').trim()) {
+      setAssistedMsg(`Error: "${getFieldLabel(aCompanyRule.field, deskLang) || 'Company'}" is required.`);
+      return;
+    }
+    if (aCategoryRule.required && !String(assistedForm.category || '').trim()) {
+      setAssistedMsg(`Error: "${getFieldLabel(aCategoryRule.field, deskLang) || 'Category'}" is required.`);
+      return;
+    }
+    if (aDesigRule.required && !String(assistedForm.designation || '').trim()) {
+      setAssistedMsg(`Error: "${getFieldLabel(aDesigRule.field, deskLang) || 'Designation'}" is required.`);
+      return;
+    }
+    if (aDistrictRule.required && !String(assistedForm.district || '').trim()) {
+      setAssistedMsg(`Error: "${getFieldLabel(aDistrictRule.field, deskLang) || 'District'}" is required.`);
+      return;
+    }
+    if (aTalukRule.required && !String(assistedForm.taluk || '').trim()) {
+      setAssistedMsg(`Error: "${getFieldLabel(aTalukRule.field, deskLang) || 'Taluk'}" is required.`);
+      return;
+    }
+    const cErr = validateCustomFieldsClient(activeRegForm, assistedPageKey, assistedCustomValues, deskLang);
+    if (cErr) {
+      setAssistedMsg('Error: ' + cErr);
+      return;
+    }
     if (!assistedForm.consent_entry) {
       setAssistedMsg('Error: Confirm visitor acknowledged DPDP notice & consented to Entry Registration.');
+      return;
+    }
+    if (aExhRule.required && !assistedForm.consent_exhibitor) {
+      setAssistedMsg(`Error: Confirm "${getFieldLabel(aExhRule.field, deskLang) || 'Exhibitor Lead Share Consent'}".`);
+      return;
+    }
+    if (aUpdRule.required && !assistedForm.consent_updates) {
+      setAssistedMsg(`Error: Confirm "${getFieldLabel(aUpdRule.field, deskLang) || 'Future Expo Updates Consent'}".`);
       return;
     }
     try {
@@ -554,6 +626,8 @@ export function ExhibitionConsole({ onExitToCore }) {
         name: trimmedName,
         mobile: mobCheck.mobile,
         email: emailCheck.email,
+        custom_fields: assistedCustomValues,
+        form_page: assistedPageKey,
         registration_type: isPreReg ? 'PRE_REGISTERED' : (assistedForm.category === 'VIP' ? 'VIP_INVITE' : 'ASSISTED'),
         auto_checkin: !isPreReg
       };
@@ -579,6 +653,7 @@ export function ExhibitionConsole({ onExitToCore }) {
           : `Checked in ${submittedSnapshot.name}! Express Code: ${res.expressCode} | Stall Share PIN: ${res.sharePin} • Acknowledgement queued`
       );
       setAssistedForm(INITIAL_ASSISTED_FORM);
+      setAssistedCustomValues(buildInitialCustomValues(activeEvent?.registrationForm || null));
       loadGateFeed();
       if (tab === 'vip') loadVipGuests();
       // Render and upload the branded ID card PNG in the background so MSG91 WhatsApp / Email attach the colored pass
@@ -1054,93 +1129,168 @@ export function ExhibitionConsole({ onExitToCore }) {
 
                 <form onSubmit={submitAssisted} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                   <div className="form-grid">
-                    <div className="form-group">
-                      <label className="form-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                        <span>{tx(deskLang, 'fullName')} *</span>
-                        {assistedForm.name.length >= 25 && (
-                          <span style={{ fontSize: '11px', fontWeight: 600, color: assistedForm.name.length >= 35 ? '#b91c1c' : '#64748b' }}>
-                            {assistedForm.name.length}/35
-                          </span>
-                        )}
-                      </label>
-                      <div style={{ display: 'flex', gap: '4px' }}>
-                        <input required maxLength={35} className="form-control" placeholder={tx(deskLang, 'fullNamePh')} value={assistedForm.name} onChange={e => setAssistedForm(p => ({ ...p, name: e.target.value.slice(0, 35) }))} />
-                        <ClearBtn visible={Boolean(assistedForm.name)} onClick={() => setAssistedForm(p => ({ ...p, name: '' }))} />
-                        {deskVoice.isSupported && (
-                          <button type="button" className="btn-secondary" style={{ padding: '0 9px', flexShrink: 0 }} title="Speak Name" onClick={() => deskVoice.listeningField === 'name' ? deskVoice.stopListening() : deskVoice.startListening('name')}>
-                            {deskVoice.listeningField === 'name' ? '🔴' : '🎤'}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                    <div className="form-group">
-                      <label className="form-label">{tx(deskLang, 'mobileLabel')} *</label>
-                      <div style={{ display: 'flex', gap: '4px' }}>
-                        <input required maxLength={10} className="form-control" placeholder={tx(deskLang, 'mobilePh')} value={assistedForm.mobile} onChange={e => setAssistedForm(p => ({ ...p, mobile: e.target.value.replace(/\D/g, '').slice(0, 10) }))} />
-                        <ClearBtn visible={Boolean(assistedForm.mobile)} onClick={() => setAssistedForm(p => ({ ...p, mobile: '' }))} />
-                        {deskVoice.isSupported && (
-                          <button type="button" className="btn-secondary" style={{ padding: '0 9px', flexShrink: 0 }} title="Speak Mobile" onClick={() => deskVoice.listeningField === 'mobile' ? deskVoice.stopListening() : deskVoice.startListening('mobile')}>
-                            {deskVoice.listeningField === 'mobile' ? '🔴' : '🎤'}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                    <div className="form-group">
-                      <label className="form-label">{tx(deskLang, 'emailLabel')}</label>
-                      <div style={{ display: 'flex', gap: '4px' }}>
-                        <input type="email" className="form-control" placeholder={tx(deskLang, 'emailPh')} value={assistedForm.email} onChange={e => setAssistedForm(p => ({ ...p, email: e.target.value }))} />
-                        <ClearBtn visible={Boolean(assistedForm.email)} onClick={() => setAssistedForm(p => ({ ...p, email: '' }))} />
-                      </div>
-                    </div>
-                    <div className="form-group">
-                      <label className="form-label">{tx(deskLang, 'companyLabel')}</label>
-                      <div style={{ display: 'flex', gap: '4px' }}>
-                        <input className="form-control" placeholder={tx(deskLang, 'companyPh')} value={assistedForm.company} onChange={e => setAssistedForm(p => ({ ...p, company: e.target.value }))} />
-                        <ClearBtn visible={Boolean(assistedForm.company)} onClick={() => setAssistedForm(p => ({ ...p, company: '' }))} />
-                        {deskVoice.isSupported && (
-                          <button type="button" className="btn-secondary" style={{ padding: '0 9px', flexShrink: 0 }} title="Speak Company" onClick={() => deskVoice.listeningField === 'company' ? deskVoice.stopListening() : deskVoice.startListening('company')}>
-                            {deskVoice.listeningField === 'company' ? '🔴' : '🎤'}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                    <div className="form-group">
-                      <label className="form-label">{tx(deskLang, 'categoryLabel')}</label>
-                      <select className="form-control" value={assistedForm.category} onChange={e => setAssistedForm(p => ({ ...p, category: e.target.value }))}>
-                        {(activeEvent?.categories || ['GENERAL', 'FARMER', 'TRADE_BUYER', 'VIP', 'DELEGATE'])
-                          .filter(c => isAdmin || String(c).toUpperCase() !== 'DELEGATE')
-                          .map(c => (
-                            <option key={c} value={c}>{CATEGORY_LABELS_I18N[c]?.[deskLang] || c.replace(/_/g, ' ')}</option>
-                          ))}
-                      </select>
-                    </div>
-                    <div className="form-group">
-                      <label className="form-label">{tx(deskLang, 'designationLabel')}</label>
-                      <div style={{ display: 'flex', gap: '4px' }}>
-                        <input className="form-control" placeholder={tx(deskLang, 'designationPh')} value={assistedForm.designation} onChange={e => setAssistedForm(p => ({ ...p, designation: e.target.value }))} />
-                        <ClearBtn visible={Boolean(assistedForm.designation)} onClick={() => setAssistedForm(p => ({ ...p, designation: '' }))} />
-                      </div>
-                    </div>
-                    <DistrictTalukFields
-                      lang={deskLang}
-                      district={assistedForm.district}
-                      taluk={assistedForm.taluk}
-                      onChangeDistrict={district => setAssistedForm(p => ({ ...p, district }))}
-                      onChangeTaluk={taluk => setAssistedForm(p => ({ ...p, taluk }))}
-                    />
+                    {(() => {
+                      const CONSENT_KEYS = new Set(['consent_entry', 'consent_exhibitor', 'consent_updates']);
+                      const orderedFields = activeRegForm.fields.filter(f => !CONSENT_KEYS.has(f.key) && f.pages?.[assistedPageKey]?.visible);
+                      const hasDistrictAssisted = orderedFields.some(f => f.key === 'district');
+                      return orderedFields.map(field => {
+                        const req = Boolean(field.pages?.[assistedPageKey]?.required);
+                        const key = field.key;
+                        if (key === 'name') {
+                          return (
+                            <div key={key} className="form-group">
+                              <label className="form-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+                                <span>{getFieldLabel(field, deskLang) || tx(deskLang, 'fullName')} *</span>
+                                {assistedForm.name.length >= 25 && (
+                                  <span style={{ fontSize: '11px', fontWeight: 600, color: assistedForm.name.length >= 35 ? '#b91c1c' : '#64748b' }}>
+                                    {assistedForm.name.length}/35
+                                  </span>
+                                )}
+                              </label>
+                              <div style={{ display: 'flex', gap: '4px' }}>
+                                <input required maxLength={35} className="form-control" placeholder={field.placeholder || tx(deskLang, 'fullNamePh')} value={assistedForm.name} onChange={e => setAssistedForm(p => ({ ...p, name: e.target.value.slice(0, 35) }))} />
+                                <ClearBtn visible={Boolean(assistedForm.name)} onClick={() => setAssistedForm(p => ({ ...p, name: '' }))} />
+                                {deskVoice.isSupported && (
+                                  <button type="button" className="btn-secondary" style={{ padding: '0 9px', flexShrink: 0 }} title="Speak Name" onClick={() => deskVoice.listeningField === 'name' ? deskVoice.stopListening() : deskVoice.startListening('name')}>
+                                    {deskVoice.listeningField === 'name' ? '🔴' : '🎤'}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        }
+                        if (key === 'mobile') {
+                          return (
+                            <div key={key} className="form-group">
+                              <label className="form-label">{getFieldLabel(field, deskLang) || tx(deskLang, 'mobileLabel')} *</label>
+                              <div style={{ display: 'flex', gap: '4px' }}>
+                                <input required maxLength={10} className="form-control" placeholder={field.placeholder || tx(deskLang, 'mobilePh')} value={assistedForm.mobile} onChange={e => setAssistedForm(p => ({ ...p, mobile: e.target.value.replace(/\D/g, '').slice(0, 10) }))} />
+                                <ClearBtn visible={Boolean(assistedForm.mobile)} onClick={() => setAssistedForm(p => ({ ...p, mobile: '' }))} />
+                                {deskVoice.isSupported && (
+                                  <button type="button" className="btn-secondary" style={{ padding: '0 9px', flexShrink: 0 }} title="Speak Mobile" onClick={() => deskVoice.listeningField === 'mobile' ? deskVoice.stopListening() : deskVoice.startListening('mobile')}>
+                                    {deskVoice.listeningField === 'mobile' ? '🔴' : '🎤'}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        }
+                        if (key === 'email') {
+                          return (
+                            <div key={key} className="form-group">
+                              <label className="form-label">{getFieldLabel(field, deskLang) || tx(deskLang, 'emailLabel')} {req && <span className="req">*</span>}</label>
+                              <div style={{ display: 'flex', gap: '4px' }}>
+                                <input required={req} type="email" className="form-control" placeholder={field.placeholder || tx(deskLang, 'emailPh')} value={assistedForm.email} onChange={e => setAssistedForm(p => ({ ...p, email: e.target.value }))} />
+                                <ClearBtn visible={Boolean(assistedForm.email)} onClick={() => setAssistedForm(p => ({ ...p, email: '' }))} />
+                              </div>
+                            </div>
+                          );
+                        }
+                        if (key === 'company') {
+                          return (
+                            <div key={key} className="form-group">
+                              <label className="form-label">{getFieldLabel(field, deskLang) || tx(deskLang, 'companyLabel')} {req && <span className="req">*</span>}</label>
+                              <div style={{ display: 'flex', gap: '4px' }}>
+                                <input required={req} className="form-control" placeholder={field.placeholder || tx(deskLang, 'companyPh')} value={assistedForm.company} onChange={e => setAssistedForm(p => ({ ...p, company: e.target.value }))} />
+                                <ClearBtn visible={Boolean(assistedForm.company)} onClick={() => setAssistedForm(p => ({ ...p, company: '' }))} />
+                                {deskVoice.isSupported && (
+                                  <button type="button" className="btn-secondary" style={{ padding: '0 9px', flexShrink: 0 }} title="Speak Company" onClick={() => deskVoice.listeningField === 'company' ? deskVoice.stopListening() : deskVoice.startListening('company')}>
+                                    {deskVoice.listeningField === 'company' ? '🔴' : '🎤'}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        }
+                        if (key === 'category') {
+                          return (
+                            <div key={key} className="form-group">
+                              <label className="form-label">{getFieldLabel(field, deskLang) || tx(deskLang, 'categoryLabel')} {req && <span className="req">*</span>}</label>
+                              <select required={req} className="form-control" value={assistedForm.category} onChange={e => setAssistedForm(p => ({ ...p, category: e.target.value }))}>
+                                {(activeEvent?.categories || ['GENERAL', 'FARMER', 'TRADE_BUYER', 'VIP', 'DELEGATE'])
+                                  .filter(c => isAdmin || String(c).toUpperCase() !== 'DELEGATE')
+                                  .map(c => (
+                                    <option key={c} value={c}>{CATEGORY_LABELS_I18N[c]?.[deskLang] || c.replace(/_/g, ' ')}</option>
+                                  ))}
+                              </select>
+                            </div>
+                          );
+                        }
+                        if (key === 'designation') {
+                          return (
+                            <div key={key} className="form-group">
+                              <label className="form-label">{getFieldLabel(field, deskLang) || tx(deskLang, 'designationLabel')} {req && <span className="req">*</span>}</label>
+                              <div style={{ display: 'flex', gap: '4px' }}>
+                                <input required={req} className="form-control" placeholder={field.placeholder || tx(deskLang, 'designationPh')} value={assistedForm.designation} onChange={e => setAssistedForm(p => ({ ...p, designation: e.target.value }))} />
+                                <ClearBtn visible={Boolean(assistedForm.designation)} onClick={() => setAssistedForm(p => ({ ...p, designation: '' }))} />
+                              </div>
+                            </div>
+                          );
+                        }
+                        if (key === 'district') {
+                          return (
+                            <DistrictTalukFields
+                              key={key}
+                              lang={deskLang}
+                              district={assistedForm.district}
+                              taluk={assistedForm.taluk}
+                              showDistrict
+                              showTaluk={false}
+                              hasDistrictField
+                              requireDistrict={req}
+                              onChangeDistrict={district => setAssistedForm(p => ({ ...p, district }))}
+                              onChangeTaluk={taluk => setAssistedForm(p => ({ ...p, taluk }))}
+                            />
+                          );
+                        }
+                        if (key === 'taluk') {
+                          return (
+                            <DistrictTalukFields
+                              key={key}
+                              lang={deskLang}
+                              district={assistedForm.district}
+                              taluk={assistedForm.taluk}
+                              showDistrict={false}
+                              showTaluk
+                              hasDistrictField={hasDistrictAssisted}
+                              requireTaluk={req}
+                              onChangeDistrict={district => setAssistedForm(p => ({ ...p, district }))}
+                              onChangeTaluk={taluk => setAssistedForm(p => ({ ...p, taluk }))}
+                            />
+                          );
+                        }
+                        if (!field.builtIn) {
+                          return (
+                            <DynamicCustomFields
+                              key={key}
+                              fields={[{ ...field, required: req }]}
+                              values={assistedCustomValues}
+                              onChange={setAssistedCustomValues}
+                              lang={deskLang}
+                              compact
+                            />
+                          );
+                        }
+                        return null;
+                      });
+                    })()}
                   </div>
                   <label style={{ display: 'flex', gap: '8px', fontSize: '12px', cursor: 'pointer' }}>
                     <input type="checkbox" checked={assistedForm.consent_entry} onChange={e => setAssistedForm(p => ({ ...p, consent_entry: e.target.checked }))} />
                     <span>{deskLang === 'kn' ? '[ಕಡ್ಡಾಯ] ಸಂದರ್ಶಕರಿಗೆ DPDP ಸೂಚನೆ ತಿಳಿಸಲಾಗಿದೆ ಮತ್ತು ಪ್ರವೇಶ ನೋಂದಣಿಗೆ ಸಮ್ಮತಿಸಿದ್ದಾರೆ' : '[Required] Visitor informed of DPDP Notice & consented to entry registration'}</span>
                   </label>
-                  <label style={{ display: 'flex', gap: '8px', fontSize: '12px', cursor: 'pointer' }}>
-                    <input type="checkbox" checked={assistedForm.consent_exhibitor} onChange={e => setAssistedForm(p => ({ ...p, consent_exhibitor: e.target.checked }))} />
-                    <span>{deskLang === 'kn' ? '[ಐಚ್ಛಿಕ] ಪ್ರದರ್ಶಕರ ಸ್ಟಾಲ್ ಸಂಪರ್ಕ ಹಂಚಿಕೆಗೆ ಸಮ್ಮತಿ' : '[Optional] Visitor opted in to exhibitor networking'}</span>
-                  </label>
-                  <label style={{ display: 'flex', gap: '8px', fontSize: '12px', cursor: 'pointer' }}>
-                    <input type="checkbox" checked={assistedForm.consent_updates} onChange={e => setAssistedForm(p => ({ ...p, consent_updates: e.target.checked }))} />
-                    <span>{deskLang === 'kn' ? '[ಐಚ್ಛಿಕ] ಮುಂದಿನ ಪ್ರದರ್ಶನಗಳ ಮಾಹಿತಿ / ಆಹ್ವಾನಗಳನ್ನು ಪಡೆಯಲು ಸಮ್ಮತಿ' : '[Optional] Visitor opted in to future expo updates'}</span>
-                  </label>
+                  {aExhRule.visible && (
+                    <label style={{ display: 'flex', gap: '8px', fontSize: '12px', cursor: 'pointer' }}>
+                      <input type="checkbox" checked={assistedForm.consent_exhibitor} onChange={e => setAssistedForm(p => ({ ...p, consent_exhibitor: e.target.checked }))} />
+                      <span>{deskLang === 'kn' ? `${aExhRule.required ? '[ಕಡ್ಡಾಯ]' : '[ಐಚ್ಛಿಕ]'} ಪ್ರದರ್ಶಕರ ಸ್ಟಾಲ್ ಸಂಪರ್ಕ ಹಂಚಿಕೆಗೆ ಸಮ್ಮತಿ` : `${aExhRule.required ? '[Required]' : '[Optional]'} Visitor opted in to exhibitor networking`}</span>
+                    </label>
+                  )}
+                  {aUpdRule.visible && (
+                    <label style={{ display: 'flex', gap: '8px', fontSize: '12px', cursor: 'pointer' }}>
+                      <input type="checkbox" checked={assistedForm.consent_updates} onChange={e => setAssistedForm(p => ({ ...p, consent_updates: e.target.checked }))} />
+                      <span>{deskLang === 'kn' ? `${aUpdRule.required ? '[ಕಡ್ಡಾಯ]' : '[ಐಚ್ಛಿಕ]'} ಮುಂದಿನ ಪ್ರದರ್ಶನಗಳ ಮಾಹಿತಿ / ಆಹ್ವಾನಗಳನ್ನು ಪಡೆಯಲು ಸಮ್ಮತಿ` : `${aUpdRule.required ? '[Required]' : '[Optional]'} Visitor opted in to future expo updates`}</span>
+                    </label>
+                  )}
                   <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                     <button
                       type="submit"
@@ -2124,7 +2274,18 @@ export function ExhibitionConsole({ onExitToCore }) {
                                 {v.company || '-'}
                                 {v.designation && <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{v.designation}</div>}
                               </td>
-                              <td>{[v.taluk, v.district].filter(Boolean).join(', ') || '-'}</td>
+                              <td>
+                                {[v.taluk, v.district].filter(Boolean).join(', ') || '-'}
+                                {v.custom_fields && Object.keys(v.custom_fields).length > 0 && (
+                                  <div style={{ fontSize: '10.5px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                                    {Object.entries(v.custom_fields)
+                                      .filter(([, val]) => val !== '' && val !== null && val !== undefined && val !== false)
+                                      .slice(0, 3)
+                                      .map(([k, val]) => `${k.replace(/_/g, ' ')}: ${val === true ? 'Yes' : val}`)
+                                      .join(' • ')}
+                                  </div>
+                                )}
+                              </td>
                               <td>{v.registration_type} ({v.category})</td>
                               <td style={{ whiteSpace: 'nowrap', fontSize: '10.5px' }}>
                                 {v.dpdp_erased ? (
@@ -2496,7 +2657,8 @@ export function ExhibitionConsole({ onExitToCore }) {
 
         {/* ================= SUPER ADMIN EXHIBITION MASTER DATA ================= */}
         {tab === 'master' && activeEvent && (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 340px), 1fr))', gap: '18px' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 340px), 1fr))', gap: '18px' }}>
             <div style={{ background: 'var(--bg-card)', padding: '20px', borderRadius: '16px', border: '1px solid var(--border-color)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
                 <h3 style={{ margin: 0, fontSize: '16px' }}>⚙️ Exhibition Master Data</h3>
@@ -2516,7 +2678,13 @@ export function ExhibitionConsole({ onExitToCore }) {
                   try {
                     const res = await exApi(`/admin/master-data/${activeEvent.id}`, {
                       method: 'PUT',
-                      body: JSON.stringify(masterForm)
+                      body: JSON.stringify({
+                        ...masterForm,
+                        config: {
+                          ...(masterForm.config || {}),
+                          registrationForm: regFormConfig
+                        }
+                      })
                     });
                     setMasterMsg(res.message);
                     loadInitialData();
@@ -2757,13 +2925,55 @@ export function ExhibitionConsole({ onExitToCore }) {
                   codeText="FC-2027"
                 />
               </div>
-              {masterForm.banner_image && (
-                <div style={{ background: 'var(--bg-card)', padding: '14px', borderRadius: '16px', border: '1px solid var(--border-color)', textAlign: 'center' }}>
-                  <div style={{ fontSize: '12px', fontWeight: 700, marginBottom: '8px' }}>Reference Event Banner</div>
-                  <img src={masterForm.banner_image} alt="Expo Banner" style={{ maxWidth: '100%', maxHeight: '260px', borderRadius: '10px', objectFit: 'contain' }} />
-                </div>
-              )}
+              <ReferenceDocsPanel
+                eventId={activeEvent.id}
+                bannerImage={masterForm.banner_image}
+                docs={eventRefDocs}
+                canEdit={Boolean(isAdmin)}
+                onBannerChange={(nextBanner) => {
+                  setMasterForm(p => ({ ...p, banner_image: nextBanner }));
+                  loadInitialData();
+                }}
+                onDocsChange={(nextDocs) => {
+                  setEventRefDocs(nextDocs);
+                  loadInitialData();
+                }}
+              />
             </div>
+          </div>
+
+          <RegistrationFormBuilder
+            value={regFormConfig}
+            onChange={(nextCfg) => {
+              setRegFormConfig(nextCfg);
+              setRegFormMsg('');
+            }}
+            saving={regFormSaving}
+            saveMsg={regFormMsg}
+            isSuperAdmin={Boolean(isSuperAdmin)}
+            onSave={async () => {
+              setRegFormSaving(true);
+              setRegFormMsg('');
+              try {
+                const res = await exApi(`/admin/master-data/${activeEvent.id}`, {
+                  method: 'PUT',
+                  body: JSON.stringify({
+                    config: {
+                      ...(masterForm.config || {}),
+                      registrationForm: regFormConfig
+                    }
+                  })
+                });
+                setRegFormConfig(normalizeRegistrationForm(res.registrationForm || regFormConfig));
+                setRegFormMsg('Registration form settings saved! All registration pages updated immediately.');
+                loadInitialData();
+              } catch (err) {
+                setRegFormMsg('Error: ' + err.message);
+              } finally {
+                setRegFormSaving(false);
+              }
+            }}
+          />
           </div>
         )}
 
@@ -2832,10 +3042,29 @@ export function ExhibitionConsole({ onExitToCore }) {
                 <form
                   onSubmit={async (e) => {
                     e.preventDefault();
-                    const res = await exApi('/admin/events', { method: 'POST', body: JSON.stringify(newEventForm) });
-                    setAdminMsg(`Created exhibition slug: ${res.slug}`);
-                    setNewEventForm({ ...newEventForm, name: '', venue: '' });
-                    loadInitialData();
+                    setAdminMsg('');
+                    try {
+                      const res = await exApi('/admin/events', {
+                        method: 'POST',
+                        body: JSON.stringify({
+                          ...newEventForm,
+                          banner_image: newEventBanner,
+                          reference_docs: newEventDocs.map(d => ({
+                            title: d.title,
+                            fileName: d.originalName || d.fileName,
+                            mimeType: d.mimeType,
+                            dataUrl: d.dataUrl
+                          }))
+                        })
+                      });
+                      setAdminMsg(`Created exhibition slug: ${res.slug}${res.referenceDocs?.length ? ` (${res.referenceDocs.length} reference doc(s) uploaded)` : ''}`);
+                      setNewEventForm({ ...newEventForm, name: '', venue: '' });
+                      setNewEventBanner('');
+                      setNewEventDocs([]);
+                      loadInitialData();
+                    } catch (err) {
+                      setAdminMsg('Error: ' + err.message);
+                    }
                   }}
                   style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}
                 >
@@ -2853,6 +3082,14 @@ export function ExhibitionConsole({ onExitToCore }) {
                     </select>
                     <input type="number" min={1} max={365} className="form-control" title="DPDP Retention Days" value={newEventForm.retention_days} onChange={e => setNewEventForm(p => ({ ...p, retention_days: e.target.value }))} />
                   </div>
+                  <ReferenceDocsPanel
+                    compact
+                    bannerImage={newEventBanner}
+                    docs={newEventDocs}
+                    onBannerChange={setNewEventBanner}
+                    onDocsChange={setNewEventDocs}
+                    canEdit
+                  />
                   <button type="submit" className="btn-primary">Create Exhibition</button>
                 </form>
               </div>
